@@ -7,7 +7,12 @@ import { promisify } from "node:util";
 import { compare, prerelease, valid } from "semver";
 import type { ManagedSkill } from "./skill-catalog";
 import type { ManagedSkillFile } from "./skill-catalog";
-import { hashSkillFiles, readSkillFiles } from "./skill-files";
+import {
+  compareSkillPaths,
+  hashSkillFiles,
+  isShippedSkillFile,
+  readSkillFiles,
+} from "./skill-files";
 import type { PackageManagerPort, ResolvedNanoFlowPackage } from "./self-updater";
 
 const execFileAsync = promisify(execFile);
@@ -36,7 +41,13 @@ const createNpmExecutor = (
   const execPath = dependencies.execPath ?? process.execPath;
   return async (arguments_: readonly string[]): Promise<{ readonly stdout: string }> => {
     if (platform !== "win32") return executeFile("npm", arguments_);
-    const npmCli = path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+    const npmCli = path.win32.join(
+      path.win32.dirname(execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js",
+    );
     return executeFile(execPath, [npmCli, ...arguments_]);
   };
 };
@@ -93,9 +104,11 @@ const retrieveSkills = async (
     return Promise.all(
       entries
         .filter((entry: Dirent): boolean => entry.isDirectory())
-        .sort((left: Dirent, right: Dirent): number => left.name.localeCompare(right.name))
+        .sort((left: Dirent, right: Dirent): number => compareSkillPaths(left.name, right.name))
         .map(async (entry: Dirent): Promise<ManagedSkill> => {
-          const files = await readSkillFiles(path.join(skillsRoot, entry.name));
+          const files = (await readSkillFiles(path.join(skillsRoot, entry.name))).filter(
+            isShippedSkillFile,
+          );
           if (!files.some((file: ManagedSkillFile): boolean => file.path === "SKILL.md")) {
             throw new Error(`Packaged skill is missing SKILL.md: ${entry.name}`);
           }

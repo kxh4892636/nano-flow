@@ -7,6 +7,8 @@ import { runCli, type CliRequest } from "../../cli/run";
 import type { BuiltinCommand } from "../../cli/types";
 import { generatedSkills } from "./generated-skill-manifest";
 import { createSelfCommand } from "./self-command";
+import type { ManagedSkill } from "./skill-catalog";
+import { loadPackagedSkillFiles } from "./skill-source";
 import { inspectSkill, readManagedMarker } from "./skill-state";
 import { prepareSkillChange } from "./skill-store";
 
@@ -38,11 +40,16 @@ const createTarget = async (): Promise<string> => {
   return target;
 };
 
+const findSkill = (name: string): ManagedSkill => {
+  const skill = generatedSkills.find((candidate) => candidate.name === name);
+  if (skill === undefined) throw new Error(`Missing generated skill fixture: ${name}`);
+  return skill;
+};
+
 const writeManagedSkill = async (target: string, version: string): Promise<void> => {
-  const skill = generatedSkills[0];
-  if (skill === undefined) throw new Error("Missing generated skill fixture");
+  const skill = findSkill("nano-flow-cli");
   const directory = path.join(target, skill.name);
-  for (const file of skill.files) {
+  for (const file of await loadPackagedSkillFiles(skill)) {
     const destination = path.join(directory, ...file.path.split("/"));
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, file.content, "utf8");
@@ -91,15 +98,13 @@ describe("self skill query interface", (): void => {
       "Unable to read managed skill marker",
     );
 
-    const skill = generatedSkills[0];
-    if (skill === undefined) throw new Error("Missing generated skill fixture");
+    const skill = findSkill("nano-flow-cli");
     await writeFile(path.join(target, skill.name), "not a directory", "utf8");
     await expect(inspectSkill(skill, target)).rejects.toThrow("Unable to inspect skill");
   });
 
   test("enforces managed update and uninstall state boundaries", async (): Promise<void> => {
-    const skill = generatedSkills[0];
-    if (skill === undefined) throw new Error("Missing generated skill fixture");
+    const skill = findSkill("nano-flow-cli");
 
     const missing = await createTarget();
     await expect(
@@ -147,14 +152,18 @@ describe("self skill query interface", (): void => {
   test("lists packaged skills without writing the target", async (): Promise<void> => {
     const target = await createTarget();
     const result = await invoke(target, ["list", "--dry-run"]);
-    expect(result).toEqual({
-      skills: ["nano-flow-cli"].map((name: string): Record<string, string> => ({
-        name,
-        status: "not_installed",
-        target: path.join(target, name),
-        version: packageMetadata.version,
-      })),
-    });
+    const skills = (result as { readonly skills: readonly Record<string, string>[] }).skills;
+    expect(skills).toHaveLength(generatedSkills.length);
+    expect(skills).toEqual(
+      expect.arrayContaining([
+        {
+          name: "nano-flow-cli",
+          status: "not_installed",
+          target: path.join(target, "nano-flow-cli"),
+          version: packageMetadata.version,
+        },
+      ]),
+    );
   });
 
   test("packages the nano-flow-cli routing skill", (): void => {
@@ -165,7 +174,7 @@ describe("self skill query interface", (): void => {
     expect(paths).toContain("SKILL.md");
     expect(paths).toContain("references/self.md");
     expect(paths).toContain("references/anki.md");
-    expect(generatedSkills).toHaveLength(1);
+    expect(generatedSkills.length).toBeGreaterThan(1);
   });
 
   test("installs, checks, and uninstalls nano-flow-cli", async (): Promise<void> => {
@@ -187,13 +196,16 @@ describe("self skill query interface", (): void => {
   test("installs and uninstalls every packaged skill", async (): Promise<void> => {
     const target = await createTarget();
     await invoke(target, ["install", "--all"]);
-    expect(await invoke(target, ["list"])).toMatchObject({
-      skills: [{ name: "nano-flow-cli", status: "current" }],
-    });
+    const installed = (await invoke(target, ["list"])) as {
+      readonly skills: readonly { readonly name: string; readonly status: string }[];
+    };
+    expect(installed.skills).toHaveLength(generatedSkills.length);
+    expect(installed.skills.every((skill) => skill.status === "current")).toBe(true);
     await invoke(target, ["uninstall", "--all"]);
-    expect(await invoke(target, ["list"])).toMatchObject({
-      skills: [{ name: "nano-flow-cli", status: "not_installed" }],
-    });
+    const removed = (await invoke(target, ["list"])) as {
+      readonly skills: readonly { readonly name: string; readonly status: string }[];
+    };
+    expect(removed.skills.every((skill) => skill.status === "not_installed")).toBe(true);
   });
 
   test.each([
@@ -203,8 +215,7 @@ describe("self skill query interface", (): void => {
     "detects $expected managed state",
     async ({ expected, version }: { expected: string; version: string }): Promise<void> => {
       const target = await createTarget();
-      const skill = generatedSkills[0];
-      if (skill === undefined) throw new Error("Missing generated skill fixture");
+      const skill = findSkill("nano-flow-cli");
       await writeManagedSkill(target, version === "current" ? skill.version : version);
       const result = await invoke(target, ["check", "--name", skill.name, "--dry-run"]);
       expect(result).toMatchObject({ name: skill.name, status: expected, version: skill.version });
@@ -213,8 +224,7 @@ describe("self skill query interface", (): void => {
 
   test("detects a locally modified managed file", async (): Promise<void> => {
     const target = await createTarget();
-    const skill = generatedSkills[0];
-    if (skill === undefined) throw new Error("Missing generated skill fixture");
+    const skill = findSkill("nano-flow-cli");
     await writeManagedSkill(target, skill.version);
     await writeFile(path.join(target, skill.name, "SKILL.md"), "locally modified", "utf8");
     const result = await invoke(target, ["check", "--name", skill.name]);

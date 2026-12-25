@@ -32,15 +32,16 @@ describe("nnf anki media", (): void => {
 
   test("writes retrieved media only outside dry-run and previews both effects", async (): Promise<void> => {
     const writes: Array<{ path: string; text: string }> = [];
+    const work = resolve("work");
     const writeFile = async (path: string, data: Uint8Array): Promise<void> => {
       writes.push({ path, text: Buffer.from(data).toString("utf8") });
     };
     const live = await invokeAnki(
       ["media", "get", "--filename", "a.mp3", "--out", "result.mp3"],
       (): string => "aGVsbG8=",
-      { cwd: "C:\\work", writeFile },
+      { cwd: work, writeFile },
     );
-    expect(writes).toEqual([{ path: resolve("C:\\work", "result.mp3"), text: "hello" }]);
+    expect(writes).toEqual([{ path: resolve(work, "result.mp3"), text: "hello" }]);
     expect(JSON.parse(live.stdout)).toMatchObject({ found: true, data: "aGVsbG8=" });
     expect(JSON.parse(live.stdout)).not.toHaveProperty("out");
 
@@ -48,7 +49,7 @@ describe("nnf anki media", (): void => {
     const dry = await invokeAnki(
       ["media", "get", "--filename", "a.mp3", "--out", "result.mp3", "--dry-run"],
       (): string => "aGVsbG8=",
-      { cwd: "C:\\work", writeFile },
+      { cwd: work, writeFile },
     );
     expect([dry.invocations.length, writes.length]).toEqual([1, 0]);
     expect(JSON.parse(dry.stdout).preview).toMatchObject({
@@ -67,20 +68,21 @@ describe("nnf anki media", (): void => {
 
   test("stores a validated local media file and deletes the source after success", async (): Promise<void> => {
     const removed: string[] = [];
+    const work = resolve("work");
     const result = await invokeAnki(
       ["media", "store", "--file", "pic.png", "--filename", "../pic.png", "--delete-original"],
       (): string => "pic.png",
       {
-        cwd: "C:\\work",
+        cwd: work,
         accessFile: async (): Promise<void> => undefined,
         removeFile: async (path: string): Promise<void> => void removed.push(path),
       },
     );
     expect(result.invocations[0]).toEqual({
       action: "storeMediaFile",
-      params: { filename: "pic.png", deleteExisting: true, path: resolve("C:\\work", "pic.png") },
+      params: { filename: "pic.png", deleteExisting: true, path: resolve(work, "pic.png") },
     });
-    expect(removed).toEqual([resolve("C:\\work", "pic.png")]);
+    expect(removed).toEqual([resolve(work, "pic.png")]);
   });
 
   test("validates unsafe inputs before connecting and dry-runs local deletion", async (): Promise<void> => {
@@ -157,7 +159,7 @@ describe("nnf anki media", (): void => {
 
     const outside = await invokeAnki(["media", "store", "--file", "a.png"], (): string => "a.png", {
       accessFile: async (): Promise<void> => undefined,
-      cwd: "C:\\outside",
+      cwd: resolve("outside"),
       env: { MEDIA_IMPORT_DIR: "C:\\allowed" },
     });
     expect([outside.code, outside.invocations.length]).toEqual([2, 0]);

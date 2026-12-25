@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { type ManagedSkill } from "./skill-catalog";
-import { hashSkillFiles } from "./skill-files";
+import { hashSkillFiles, skillFileBytes } from "./skill-files";
 import { prepareSelfUpdate, type PackageManagerPort } from "./self-updater";
 import { inspectSkill, readManagedMarker } from "./skill-state";
 import { prepareSkillChange } from "./skill-store";
@@ -26,7 +26,7 @@ const installManaged = async (targetRoot: string, managedSkill: ManagedSkill): P
   const directory = path.join(targetRoot, managedSkill.name);
   await mkdir(directory, { recursive: true });
   for (const file of managedSkill.files) {
-    await writeFile(path.join(directory, file.path), file.content, "utf8");
+    await writeFile(path.join(directory, file.path), skillFileBytes(file));
   }
   await writeFile(
     path.join(directory, ".nano-flow-managed.json"),
@@ -220,6 +220,7 @@ describe("self mutation boundaries", (): void => {
       currentVersion: "1.0.0",
       candidateVersion: "2.0.0",
       updateAvailable: true,
+      removedSkills: [],
       cli: { action: "install", package: "@kxh4892636/nano-flow", version: "2.0.0" },
       skills: {
         success: true,
@@ -238,6 +239,7 @@ describe("self mutation boundaries", (): void => {
     await expect(plan.commit()).resolves.toStrictEqual({
       success: true,
       version: "2.0.0",
+      removedSkills: [],
       skills: {
         success: true,
         changes: [
@@ -452,6 +454,16 @@ describe("npm package manager adapter", (): void => {
         "@kxh4892636/nano-flow@next",
         "version",
         "--json",
+      ],
+    });
+    await manager.install("2.0.0-beta.1");
+    expect(script.calls.at(-1)).toEqual({
+      executable: "C:\\Node\\node.exe",
+      arguments_: [
+        "C:\\Node\\node_modules\\npm\\bin\\npm-cli.js",
+        "install",
+        "--global",
+        "@kxh4892636/nano-flow@2.0.0-beta.1",
       ],
     });
   });

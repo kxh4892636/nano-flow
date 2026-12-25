@@ -153,10 +153,59 @@ describe("self update orchestration", (): void => {
           ],
         },
         version: "2.0.0",
+        removedSkills: [],
       },
     });
     expect(script.resolves).toEqual([{ selector: "latest", includePrerelease: false }]);
     expect(script.installs).toEqual(["2.0.0"]);
+    expect(await readFile(path.join(target, "nano-flow", "SKILL.md"), "utf8")).toBe("new");
+  });
+
+  test("updates installed skills that still exist and reports skills removed from the candidate", async (): Promise<void> => {
+    const target = await createTarget();
+    const current = managedSkill("1.0.0", "old");
+    const removedFiles = [{ path: "SKILL.md", content: "removed skill" }];
+    const removed: ManagedSkill = {
+      name: "show-me",
+      version: "1.0.0",
+      contentHash: hashSkillFiles(removedFiles),
+      files: removedFiles,
+    };
+    const candidate = managedSkill("2.0.0", "new");
+    const script = state();
+    const dependencies = {
+      currentVersion: "1.0.0",
+      packageManager: scriptedPort(script, { version: "2.0.0", skills: [candidate] }),
+    };
+    expect(
+      (
+        await invoke(
+          [current, removed],
+          target,
+          ["skill", "install", "--name", "nano-flow"],
+          dependencies,
+        )
+      ).code,
+    ).toBe(0);
+    expect(
+      (
+        await invoke(
+          [current, removed],
+          target,
+          ["skill", "install", "--name", "show-me"],
+          dependencies,
+        )
+      ).code,
+    ).toBe(0);
+    const result = await invoke([current, removed], target, ["update"], dependencies);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      success: true,
+      version: "2.0.0",
+      removedSkills: ["show-me"],
+      skills: { changes: [{ name: "nano-flow", action: "update" }] },
+    });
+    expect(await readFile(path.join(target, "show-me", "SKILL.md"), "utf8")).toBe("removed skill");
     expect(await readFile(path.join(target, "nano-flow", "SKILL.md"), "utf8")).toBe("new");
   });
 
@@ -216,6 +265,7 @@ describe("self update orchestration", (): void => {
         },
         success: true,
         updateAvailable: true,
+        removedSkills: [],
       },
       success: true,
     });

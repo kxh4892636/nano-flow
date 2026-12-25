@@ -198,4 +198,34 @@ describe("CLI public interface", (): void => {
     const version = await invoke(["--version"], [(): BuiltinCommand => lazy]);
     expect([help.code, version.code, invoked]).toEqual([0, 0, false]);
   });
+
+  test("accepts top-level leaf builtins with query and mutation operations", async (): Promise<void> => {
+    const leaf = command("check", "leaf fixture", [option.string("value", "value", {})], {
+      kind: "query",
+      run: async (options: Readonly<{ value?: string }>): Promise<JsonOutput> => ({
+        value: options.value ?? null,
+      }),
+    });
+    const leafMutation = command("apply", "leaf mutation fixture", [], {
+      kind: "mutation",
+      prepare: async (): Promise<PreparedMutation> => ({
+        preview: { action: "apply" },
+        commit: async (): Promise<JsonOutput> => ({ action: "apply", committed: true }),
+      }),
+    });
+    const query = await invoke(
+      ["check", "--value", "ok", "--compact"],
+      [(): BuiltinCommand => leaf],
+    );
+    const preview = await invoke(
+      ["apply", "--dry-run", "--compact"],
+      [(): BuiltinCommand => leafMutation],
+    );
+    expect(query).toEqual({ code: 0, stdout: '{"value":"ok"}\n', stderr: "" });
+    expect(JSON.parse(preview.stdout)).toEqual({
+      success: true,
+      dryRun: true,
+      preview: { action: "apply" },
+    });
+  });
 });

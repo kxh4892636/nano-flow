@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,6 +54,7 @@ const executeBin = async (
   executable: string,
   arguments_: readonly string[],
   cwd: string,
+  env?: Readonly<Record<string, string | undefined>>,
 ): Promise<ProcessResult> => {
   const command =
     process.platform === "win32"
@@ -65,6 +67,7 @@ const executeBin = async (
     encoding: "utf8",
     maxBuffer: 10 * 1024 * 1024,
     windowsHide: true,
+    ...(env === undefined ? {} : { env }),
   });
   return { stderr, stdout };
 };
@@ -184,6 +187,21 @@ const startFakeAnki = (): Promise<FakeAnkiServer> =>
 
 const helpPaths = [
   [],
+  ["check"],
+  ["migrate"],
+  ["fixture"],
+  ...["echo", "mutate", "stream", "fail"].map((leaf: string): string[] => ["fixture", leaf]),
+  ["domain"],
+  ...["list", "show", "create", "create-doc"].map((leaf: string): string[] => ["domain", leaf]),
+  ["plan"],
+  ...["list", "create", "show", "status", "move", "bind", "bound"].map((leaf: string): string[] => [
+    "plan",
+    leaf,
+  ]),
+  ["note"],
+  ...["list", "create", "show", "update"].map((leaf: string): string[] => ["note", leaf]),
+  ["dream"],
+  ...["scan", "mark"].map((leaf: string): string[] => ["dream", leaf]),
   ["self"],
   ["self", "skill"],
   ...["list", "check", "install", "update", "uninstall"].map((leaf: string): string[] => [
@@ -192,6 +210,12 @@ const helpPaths = [
     leaf,
   ]),
   ["self", "update"],
+  ["self", "instructions"],
+  ...["install", "update", "check", "uninstall"].map((leaf: string): string[] => [
+    "self",
+    "instructions",
+    leaf,
+  ]),
   ["anki"],
   ...Object.entries({
     decks: ["list", "stats", "create", "move", "delete"],
@@ -280,7 +304,12 @@ const createDistributionFixture = async (): Promise<DistributionFixture> => {
         process.platform === "win32"
           ? path.join(prefix, "nnf.cmd")
           : path.join(prefix, "bin", "nnf"),
-      installedPackage: path.join(prefix, "node_modules", ...packageName.split("/")),
+      installedPackage:
+        [
+          path.join(prefix, "node_modules", ...packageName.split("/")),
+          path.join(prefix, "lib", "node_modules", ...packageName.split("/")),
+        ].find((candidate: string): boolean => existsSync(candidate)) ??
+        path.join(prefix, "node_modules", ...packageName.split("/")),
       sandbox,
       workspace,
     };
@@ -307,9 +336,12 @@ const verifyDistributionSurface = async (fixture: DistributionFixture): Promise<
     "README.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
+    "prompts/nano-flow.md",
     "skills/nano-flow-cli/SKILL.md",
     "skills/nano-flow-cli/references/self.md",
     "skills/nano-flow-cli/references/anki.md",
+    "skills/kxh-flow/SKILL.md",
+    "skills/diagram-design/SKILL.md",
   ];
   await Promise.all(
     assets.map((file: string): Promise<void> =>
@@ -347,7 +379,9 @@ const verifySkillLifecycle = async (fixture: DistributionFixture): Promise<void>
   const invoke = async (arguments_: readonly string[]): Promise<Record<string, unknown>> =>
     invokeJson(fixture, ["self", "skill", ...arguments_, "--target", target, "--compact"]);
   expect(await invoke(["list"])).toMatchObject({
-    skills: [{ name: "nano-flow-cli", status: "not_installed" }],
+    skills: expect.arrayContaining([
+      expect.objectContaining({ name: "nano-flow-cli", status: "not_installed" }),
+    ]),
   });
   await invoke(["install", "--all"]);
   expect(await invoke(["check", "--name", "nano-flow-cli"])).toMatchObject({
@@ -367,12 +401,16 @@ const verifySkillLifecycle = async (fixture: DistributionFixture): Promise<void>
   });
   expect(await invoke(["uninstall", "--all", "--dry-run"])).toMatchObject({
     dryRun: true,
-    preview: { changes: [{ action: "uninstall" }] },
+    preview: {
+      changes: expect.arrayContaining([expect.objectContaining({ action: "uninstall" })]),
+    },
   });
   expect(await collectTree(target)).toEqual(before);
   await invoke(["uninstall", "--all"]);
   expect(await invoke(["list"])).toMatchObject({
-    skills: [{ name: "nano-flow-cli", status: "not_installed" }],
+    skills: expect.arrayContaining([
+      expect.objectContaining({ name: "nano-flow-cli", status: "not_installed" }),
+    ]),
   });
 };
 
@@ -459,6 +497,44 @@ const verifyAnkiOperations = async (fixture: DistributionFixture): Promise<void>
   }
 };
 
+const verifyInstructionsLifecycle = async (fixture: DistributionFixture): Promise<void> => {
+  const home = path.join(fixture.workspace, "instructions-home");
+  const target = path.join(fixture.workspace, "AGENTS.md");
+  await mkdir(home, { recursive: true });
+  await writeFile(target, "# Local\n", "utf8");
+  const env = { ...process.env, HOME: home, DSH_AGENTS_HOME: path.join(home, ".agents") };
+  const invoke = async (arguments_: readonly string[]): Promise<Record<string, unknown>> =>
+    parseObject(
+      (
+        await executeBin(
+          fixture.bin,
+          ["self", "instructions", ...arguments_, "--file", target, "--compact"],
+          fixture.workspace,
+          env,
+        )
+      ).stdout,
+    );
+  expect(await invoke(["check"])).toMatchObject({ status: "not_installed", target });
+  expect(await invoke(["install"])).toMatchObject({ success: true });
+  expect(await invoke(["check"])).toMatchObject({ status: "current", target });
+  const installed = await readFile(target, "utf8");
+  expect(installed.startsWith("# Local\n")).toBe(true);
+  expect(installed).toContain("<!-- nano-flow:instructions:start -->");
+  expect(installed).toContain("<!-- nano-flow:instructions:end -->");
+  const edited = installed.replace(
+    /(<!-- nano-flow:instructions:start -->)[\s\S]*?(<!-- nano-flow:instructions:end -->)/u,
+    "$1\nmanual edit\n$2",
+  );
+  expect(edited).not.toBe(installed);
+  await writeFile(target, edited, "utf8");
+  expect(await invoke(["update"])).toMatchObject({ success: true });
+  expect(await readFile(target, "utf8")).toBe(installed);
+  expect(await invoke(["update"])).toMatchObject({ success: true });
+  expect(await readFile(target, "utf8")).toBe(installed);
+  expect(await invoke(["uninstall"])).toMatchObject({ success: true });
+  expect(await readFile(target, "utf8")).toBe("# Local\n");
+};
+
 describe("installed Nano Flow distribution", (): void => {
   let fixture: DistributionFixture | undefined;
 
@@ -481,6 +557,10 @@ describe("installed Nano Flow distribution", (): void => {
 
   test("manages the packaged skill from the installed bin", async (): Promise<void> => {
     await verifySkillLifecycle(getFixture());
+  }, 120_000);
+
+  test("installs, updates, and uninstalls global instructions from the installed bin", async (): Promise<void> => {
+    await verifyInstructionsLifecycle(getFixture());
   }, 120_000);
 
   test("runs Anki query, mutation preview, and real mutation against a fake server", async (): Promise<void> => {
