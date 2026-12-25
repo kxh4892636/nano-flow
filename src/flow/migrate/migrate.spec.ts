@@ -66,13 +66,13 @@ const createWorkspace = (): { root: string; bindingsFile: string; dreamFile: str
   writeFile(
     root,
     ".agents/domains/GUIDE.md",
-    "# GUIDE\n\n- see [common](common/CONTEXT.md) and [skill](../skills/domain-common/SKILL.md)\n",
+    "# GUIDE\n\n- see [common](common/CONTEXT.md) and [skill](../skills/domain-common/SKILL.md)\n- map: [CONTEXT-MAP.md](CONTEXT-MAP.md)\n",
   );
   writeFile(root, ".agents/domains/CONTEXT-MAP.md", "# map\n\n[common](common/CONTEXT.md)\n");
   writeFile(
     root,
     ".agents/domains/common/CONTEXT.md",
-    '---\nname: "Common"\ndescription: "共享"\n---\n\n# Common\n\n[plan](plans/archived/2026-01-01-计划甲/spec.md)\n',
+    '---\nname: "Common"\ndescription: "共享"\n---\n\n# Common\n\n[plan](plans/archived/2026-01-01-计划甲/spec.md)\n\n[CONTEXT-MAP.md](../CONTEXT-MAP.md) 与 `[CONTEXT-MAP.md](../CONTEXT-MAP.md)`\n\n```md\n[CONTEXT-MAP.md](../CONTEXT-MAP.md)\n```\n\n[ext](https://example.com/CONTEXT-MAP.md)\n\n[selfref][selfref]\n\n[selfref]: ../CONTEXT-MAP.md\n\n## 相关\n\n- [CONTEXT-MAP.md](../CONTEXT-MAP.md) — 本域与其他业务域的索引与关系入口。\n',
   );
   writeFile(
     root,
@@ -97,7 +97,8 @@ const createWorkspace = (): { root: string; bindingsFile: string; dreamFile: str
   writeFile(
     root,
     ".agents/domains/common/plans/archived/2026-01-01-计划甲/001-示例笔记.md",
-    note("001-示例笔记") + "\n[next](../../../../dsh/plans/active/2026-02-02-计划乙/spec.md)\n",
+    note("001-示例笔记") +
+      "\n[next](../../../../dsh/plans/active/2026-02-02-计划乙/spec.md)\n[map](../../../../CONTEXT-MAP.md)\n\n[ref][ref]\n\n[ref]: ../../../../CONTEXT-MAP.md\n",
   );
   writeFile(root, ".agents/domains/common/plans/archived/2026-01-01-计划甲/log.jsonl", '{"v":2}\n');
   writeFile(
@@ -317,13 +318,30 @@ describe("workspace migration", (): void => {
     expect(agents).toContain("<!-- DREAM END -->");
     expect(agents).toContain("# GUIDE");
     expect(agents).toContain(".agents/skills/domain-common/CONTEXT.md");
+    expect(agents).toContain("- map: CONTEXT-MAP.md");
+    expect(agents).not.toContain("](CONTEXT-MAP.md)");
+    expect(agents).toContain("[skill](.agents/skills/domain-common/SKILL.md)");
     const context = readText(root, ".agents/skills/domain-common/CONTEXT.md");
     expect(context).toContain("../../plans/backup/2026-01-01-计划甲/spec.md");
+    expect(context).toContain(
+      "[SKILL.md](SKILL.md) 与 `[CONTEXT-MAP.md](../CONTEXT-MAP.md)`\n\n```md\n[CONTEXT-MAP.md](../CONTEXT-MAP.md)\n```",
+    );
+    expect(context).toContain(
+      "## 相关\n\n- [SKILL.md](SKILL.md) — 本域与其他业务域的索引与关系入口。",
+    );
+    expect(context).toContain("[selfref]: SKILL.md");
+    expect(context).not.toContain("[CONTEXT.md](CONTEXT.md)");
+    expect(context).not.toContain("](.agents/domains/CONTEXT-MAP.md)");
+    expect(context).toContain("[ext](https://example.com/CONTEXT-MAP.md)");
     const adr = readText(root, ".agents/skills/domain-common/adr/001-示例决策.md");
     expect(adr).toContain("../../../plans/reference/2026-03-03-计划丙/spec.md");
     const note = readText(root, ".agents/plans/backup/2026-01-01-计划甲/001-示例笔记.md");
     expect(note).toContain("../../active/2026-02-02-计划乙/spec.md");
-    expect(readText(root, ".agents/CONTEXT-MAP.md")).toContain("skills/domain-common/CONTEXT.md");
+    expect(note).toContain("[map](../../../skills/domain-common/CONTEXT.md)");
+    expect(note).toContain("[ref]: ../../../skills/domain-common/CONTEXT.md");
+    expect(note).not.toContain("CONTEXT-MAP.md");
+    expect(existsSync(path.join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
+    expect(existsSync(path.join(root, ".agents/domains"))).toBe(false);
     expect(readText(root, ".gitignore")).toContain("/.agents/.local/");
     expect(readText(root, ".gitignore")).toContain("/.agents/plans/**/log.md");
     expect(JSON.parse(readText(root, ".agents/nano-flow.json"))).toEqual({ schemaVersion: 1 });
@@ -343,7 +361,6 @@ describe("workspace migration", (): void => {
     expect(readText(root, ".agents/skills/domain-common/questions/index.md")).toContain(
       "001-示例问题",
     );
-    expect(readText(root, ".agents/CONTEXT-MAP.md")).toContain("由 nnf check 生成");
     expect(result["check"]).toMatchObject({ errors: [], warnings: [] });
     const again = checkWorkspace(root, { fix: true });
     expect(again.changed).toEqual([]);
@@ -502,6 +519,42 @@ describe("workspace migration", (): void => {
     expect(code).toBe(1);
     expect(stderr).toContain("Migration blocked");
     expect(existsSync(path.join(root, ".agents/plans"))).toBe(false);
+  });
+
+  test("unwraps reference-style CONTEXT-MAP links when the old domain cannot be determined", (): void => {
+    const { root } = createWorkspace();
+    writeFile(
+      root,
+      "AGENTS.md",
+      "# Project\n\n- keep this rule\n\n[map][map]\n\n[plan](.agents/domains/common/plans/archived/2026-01-01-计划甲/spec.md)\n\n[map]: .agents/domains/CONTEXT-MAP.md\n",
+    );
+    const plan = planMigration(root);
+    expect(plan.status).toBe("ready");
+    expect(plan.links.newBroken).toEqual([]);
+    executeMigration(root);
+    const agents = readText(root, "AGENTS.md");
+    expect(agents).toContain("- keep this rule\n\nmap\n");
+    expect(agents).not.toContain("[map][map]");
+    expect(agents).not.toContain("[map]:");
+    expect(agents).toContain("[plan](.agents/plans/backup/2026-01-01-计划甲/spec.md)");
+    expect(existsSync(path.join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
+  });
+
+  test("unwraps CONTEXT-MAP links when the old domain cannot be determined", (): void => {
+    const { root } = createWorkspace();
+    writeFile(
+      root,
+      "AGENTS.md",
+      "# Project\n\n- keep this rule\n\n[map](.agents/domains/CONTEXT-MAP.md)\n",
+    );
+    const plan = planMigration(root);
+    expect(plan.status).toBe("ready");
+    expect(plan.links.newBroken).toEqual([]);
+    executeMigration(root);
+    const agents = readText(root, "AGENTS.md");
+    expect(agents).toContain("- keep this rule\n\nmap\n");
+    expect(agents).not.toContain("](.agents/domains/CONTEXT-MAP.md)");
+    expect(existsSync(path.join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
   });
 
   test("refuses rollback when a file inside a moved directory is missing", (): void => {

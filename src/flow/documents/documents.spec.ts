@@ -11,7 +11,6 @@ import {
   linkTarget,
   normalizeCell,
   renderAdrIndex,
-  renderContextMap,
   renderNotesIndex,
   renderQuestionsIndex,
   renderTracked,
@@ -442,15 +441,12 @@ describe("render", () => {
       },
     ];
     const errs: Issue[] = [];
-    const map = renderContextMap("/ws", "/ws/.agents", ctxs, errs);
-    expect(map.indexOf("Common")).toBeLessThan(map.indexOf("Zeta"));
-    expect(map.indexOf("Alpha")).toBeLessThan(map.indexOf("Zeta"));
-    expect(map).toContain("./skills/domain-common/CONTEXT.md");
+    const rels = validateRelations("/ws", ctxs, ctxs, errs);
+    expect(rels.map((r) => `${r.from}->${r.to}`)).toEqual(["Zeta->Common"]);
     expect(errs.map((e) => e.message)).toEqual(
       expect.arrayContaining(["relation.to 指向不存在的域 ghost", "关系 zeta->common 重复定义"]),
     );
     expect(validateRelations("/ws", [ctxs[0]!], ctxs, [])).toHaveLength(1);
-    expect(renderContextMap("/ws", "/ws/.agents", [], [])).toContain("（暂无业务域）");
   });
 });
 
@@ -497,7 +493,6 @@ describe("validate workspace", () => {
         `${plan}/notes_index.md`,
         `${dom}/questions`,
         `${dom}/questions/index.md`,
-        ".agents/CONTEXT-MAP.md",
       ]),
     );
     expect(fs.readFileSync(join(root, plan, "spec.md"), "utf8")).toContain("status: pending");
@@ -522,11 +517,7 @@ describe("validate workspace", () => {
     const res = previewCheckWorkspace(root);
     expect(res.errors).toEqual([]);
     expect(res.changed).toEqual(
-      expect.arrayContaining([
-        `${plan}/spec.md`,
-        `${plan}/notes_index.md`,
-        ".agents/CONTEXT-MAP.md",
-      ]),
+      expect.arrayContaining([`${plan}/spec.md`, `${plan}/notes_index.md`]),
     );
     expect(fs.readFileSync(join(root, plan, "spec.md"), "utf8")).toContain("status: pending");
     expect(fs.existsSync(join(root, plan, "notes_index.md"))).toBe(false);
@@ -565,7 +556,6 @@ describe("validate workspace", () => {
         `${plan}/notes_index.md`,
         `${dom}/questions`,
         `${dom}/questions/index.md`,
-        ".agents/CONTEXT-MAP.md",
       ]),
     );
     expect(fs.existsSync(join(root, dom, "questions"))).toBe(true);
@@ -581,9 +571,7 @@ describe("validate workspace", () => {
     expect(spec).toContain("001-新名称");
     expect(spec).not.toContain("002-关联方");
     expect(fs.readFileSync(join(root, plan, "notes_index.md"), "utf8")).toContain(GENERATED_MARKER);
-    expect(fs.readFileSync(join(root, ".agents/CONTEXT-MAP.md"), "utf8")).toContain(
-      "./skills/domain-dsh/CONTEXT.md",
-    );
+    expect(fs.existsSync(join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
     const r2 = checkWorkspace(root, { fix: true });
     expect(r2).toEqual({ errors: [], warnings: [], changed: [] });
   });
@@ -773,7 +761,7 @@ describe("validate workspace", () => {
     ).toBe(true);
   });
 
-  it("domain 过滤与 plan 过滤短路且不写 CONTEXT-MAP", () => {
+  it("domain 过滤与 plan 过滤短路且不写总图", () => {
     const root = makeTempDir();
     setupDomain(root, "good", "正常域");
     writeFile(root, ".agents/skills/domain-broken/CONTEXT.md", "无 YAML 头");
@@ -1041,7 +1029,7 @@ describe("branch coverage", () => {
       },
     ];
     const errs: Issue[] = [];
-    renderContextMap("/ws", "/ws/.agents", ctxs, errs);
+    validateRelations("/ws", ctxs, ctxs, errs);
     expect(errs.map((e) => e.message)).toEqual(
       expect.arrayContaining([
         "relations 必须是数组",
@@ -1441,5 +1429,33 @@ describe("lossless link compaction on oversize notes", () => {
     const fixed = runCheck(root, { mode: "apply" });
     expect(fixed.errors).toEqual([]);
     expect(fs.readFileSync(join(root, notePath), "utf8")).toBe(note);
+  });
+});
+
+describe("no CONTEXT-MAP generation", () => {
+  it("全量/限域 check --fix 与连续运行不创建或要求总图，已有用户文件原样保留", () => {
+    const root = makeTempDir();
+    const dom = setupDomain(root);
+    const plan = ".agents/plans/active/2026-11-09-无总图";
+    writeFile(root, `${plan}/spec.md`, makeSpec("无总图", "描述", "pending", ID1));
+    const map = join(root, ".agents/CONTEXT-MAP.md");
+    const full = checkWorkspace(root, { fix: true });
+    expect(full.errors).toEqual([]);
+    expect(full.changed).not.toContain(".agents/CONTEXT-MAP.md");
+    expect(fs.existsSync(map)).toBe(false);
+    const again = checkWorkspace(root, { fix: true });
+    expect(again).toEqual({ errors: [], warnings: [], changed: [] });
+    expect(fs.existsSync(map)).toBe(false);
+    const domain = checkWorkspace(root, { domain: "dsh", fix: true });
+    expect(domain.errors).toEqual([]);
+    expect(domain.changed).not.toContain(".agents/CONTEXT-MAP.md");
+    expect(fs.existsSync(map)).toBe(false);
+    const userMap = "# 用户自己的总图\n";
+    writeFile(root, ".agents/CONTEXT-MAP.md", userMap);
+    const preserved = checkWorkspace(root, { fix: true });
+    expect(preserved.errors).toEqual([]);
+    expect(preserved.changed).toEqual([]);
+    expect(fs.readFileSync(map, "utf8")).toBe(userMap);
+    expect(fs.existsSync(join(root, dom, "questions/index.md"))).toBe(true);
   });
 });

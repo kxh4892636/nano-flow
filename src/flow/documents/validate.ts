@@ -415,12 +415,7 @@ const checkDomains = (c: Ctx, dom?: string): void => {
     else seen.add(s.name);
     ctxs.push(s);
   }
-  if (ctxs.length > 0 || domainDirs.length === 0) {
-    const map = render.renderContextMap(c.root, c.agentsDir, ctxs, c.errors);
-    applyContent(c, join(c.agentsDir, rules.CONTEXT_MAP_NAME), map, [
-      { rule: "index", message: "更新 CONTEXT-MAP.md" },
-    ]);
-  }
+  if (ctxs.length > 0) render.validateRelations(c.root, ctxs, ctxs, c.errors);
 };
 const readSpecId = (specFile: string): string => {
   const raw = readText(specFile);

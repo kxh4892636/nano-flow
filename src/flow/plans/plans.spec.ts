@@ -235,18 +235,20 @@ describe("plan create and notes", (): void => {
     const root = await makeWorkspace();
     const { plan } = createExamplePlan(root);
     const agentsDir = path.join(root, ".agents");
-    const firstDoc = path.join(agentsDir, "CONTEXT-MAP.md");
-    const secondDir = path.join(agentsDir, "skills", "domain-x");
-    const secondDoc = path.join(secondDir, "CONTEXT.md");
-    const firstContent = `[spec](plans/active/${planName}/spec.md)\n`;
-    const secondContent = `[spec](../../plans/active/${planName}/spec.md)\n`;
+    const firstDir = path.join(agentsDir, "skills", "domain-x");
+    const firstDoc = path.join(firstDir, "CONTEXT.md");
+    const secondDir = path.join(agentsDir, "skills", "domain-y", "adr");
+    const secondDoc = path.join(secondDir, "001-示例.md");
+    const firstContent = `[spec](../../plans/active/${planName}/spec.md)\n`;
+    const secondContent = `[spec](../../../plans/active/${planName}/spec.md)\n`;
+    await mkdir(firstDir, { recursive: true });
     await mkdir(secondDir, { recursive: true });
     await writeFile(firstDoc, firstContent, "utf8");
     await writeFile(secondDoc, secondContent, "utf8");
     const preview = previewPlanMove(root, plan.id, "reference");
     expect(preview.links.changes.map((change) => path.basename(change.path))).toEqual([
-      "CONTEXT-MAP.md",
       "CONTEXT.md",
+      "001-示例.md",
     ]);
     chmodSync(secondDir, 0o555);
     try {

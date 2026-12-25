@@ -95,6 +95,12 @@ describe("resolveWorkspace", (): void => {
     expect(resolveWorkspace(isolated)).toBe(isolated);
     expect(existsSync(isolated)).toBe(false);
   });
+
+  test("falls back to cwd for an unmarked fixture inside the test temp root", (): void => {
+    const nested = path.join(createTemp(), "a", "b");
+    mkdirSync(nested, { recursive: true });
+    expect(resolveWorkspace(nested)).toBe(nested);
+  });
 });
 
 describe("listPlans and resolvePlan", (): void => {

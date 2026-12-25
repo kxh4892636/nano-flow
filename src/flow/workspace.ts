@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, type Dirent } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { atomicWrite, isMissingError, lstatOrUndefined } from "./files";
@@ -26,12 +27,27 @@ const isDirectory = (target: string): boolean => {
 
 const exists = (target: string): boolean => lstatOrUndefined(target) !== undefined;
 
-const findUp = (start: string, predicate: (directory: string) => boolean): string | undefined => {
+// Vitest 模式下，TMPDIR 内的合成夹具止步于临时根，避免命中真实工作区 marker。
+const testBoundary = (base: string): string | undefined => {
+  const meta = import.meta as ImportMeta & { readonly env?: { readonly MODE?: string } };
+  if (meta.env?.MODE !== "test") return undefined;
+  const boundary = path.resolve(tmpdir());
+  const relative = path.relative(boundary, base);
+  const outside =
+    relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  return relative === "" || !outside ? boundary : undefined;
+};
+
+const findUp = (
+  start: string,
+  predicate: (directory: string) => boolean,
+  boundary: string | undefined,
+): string | undefined => {
   let current = start;
   for (;;) {
     if (predicate(current)) return current;
     const parent = path.dirname(current);
-    if (parent === current) return undefined;
+    if (parent === current || current === boundary) return undefined;
     current = parent;
   }
 };
@@ -45,8 +61,11 @@ export const resolveWorkspace = (cwd: string, explicit?: string): string => {
     }
     return resolved;
   }
-  const markerRoot = findUp(base, (directory: string): boolean =>
-    exists(path.join(directory, ".agents", "nano-flow.json")),
+  const boundary = testBoundary(base);
+  const markerRoot = findUp(
+    base,
+    (directory: string): boolean => exists(path.join(directory, ".agents", "nano-flow.json")),
+    boundary,
   );
   if (markerRoot !== undefined) return markerRoot;
   const layoutRoot = findUp(
@@ -54,6 +73,7 @@ export const resolveWorkspace = (cwd: string, explicit?: string): string => {
     (directory: string): boolean =>
       isDirectory(path.join(directory, ".agents", "plans")) ||
       isDirectory(path.join(directory, ".agents", "domains")),
+    boundary,
   );
   return layoutRoot ?? base;
 };

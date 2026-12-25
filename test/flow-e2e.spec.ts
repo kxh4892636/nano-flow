@@ -67,6 +67,7 @@ const pathExists = async (target: string): Promise<boolean> => {
     return false;
   }
 };
+
 const findPlanReport = (scan: JsonObject, planId: string): JsonObject => {
   const plans = asArray(scan["plans"], "plans").map((item: unknown) =>
     asObject(item, "plan report"),
@@ -1782,6 +1783,7 @@ describe("plan and note commands", (): void => {
     const contextMap = path.join(root, ".agents", "CONTEXT-MAP.md");
     const domainAdrIndex = path.join(domainDirPath, "adr", "index.md");
     const planSpec = planSpecPath(root, "active", planName);
+    expect(await pathExists(contextMap)).toBe(false);
     const readOnly = await runOk(["check", ...workspaceArgs], root, env);
     expect(readOnly["ok"]).toBe(true);
     expect(asArray(readOnly["errors"], "errors")).toEqual([]);
@@ -1792,20 +1794,24 @@ describe("plan and note commands", (): void => {
     const readOnlyChanged = asArray(readOnly["changed"], "changed").map((item: unknown) =>
       asString(item, "changed"),
     );
-    expect(readOnlyChanged).toContain(".agents/CONTEXT-MAP.md");
+    expect(readOnlyChanged).not.toContain(".agents/CONTEXT-MAP.md");
+    expect(readOnlyChanged).toContain(".agents/skills/domain-demo/adr/index.md");
     expect(await pathExists(contextMap)).toBe(false);
     expect(await pathExists(domainAdrIndex)).toBe(false);
 
     const dryFix = await runOk(["check", "--fix", "--dry-run", ...workspaceArgs], root, env);
     expect(dryFix["dryRun"]).toBe(true);
-    expect(asObject(dryFix["preview"], "preview")["ok"]).toBe(true);
+    const dryPreview = asObject(dryFix["preview"], "preview");
+    expect(dryPreview["ok"]).toBe(true);
+    expect(asArray(dryPreview["changed"], "changed")).not.toContain(".agents/CONTEXT-MAP.md");
     expect(await pathExists(contextMap)).toBe(false);
     expect(await pathExists(domainAdrIndex)).toBe(false);
 
     const fixed = await runOk(["check", "--fix", ...workspaceArgs], root, env);
     expect(fixed["ok"]).toBe(true);
     expect(asArray(fixed["errors"], "errors")).toEqual([]);
-    expect(await pathExists(contextMap)).toBe(true);
+    expect(asArray(fixed["changed"], "changed")).not.toContain(".agents/CONTEXT-MAP.md");
+    expect(await pathExists(contextMap)).toBe(false);
     expect(await pathExists(domainAdrIndex)).toBe(true);
     expect(await readText(domainAdrIndex)).toContain("001-决策一");
     expect(
@@ -1815,6 +1821,24 @@ describe("plan and note commands", (): void => {
     expect(stable["ok"]).toBe(true);
     expect(asArray(stable["warnings"], "warnings")).toEqual([]);
     expect(asArray(stable["changed"], "changed")).toEqual([]);
+    const repeatedFix = await runOk(["check", "--fix", ...workspaceArgs], root, env);
+    expect(repeatedFix["ok"]).toBe(true);
+    expect(asArray(repeatedFix["changed"], "changed")).toEqual([]);
+    expect(await pathExists(contextMap)).toBe(false);
+
+    const userMap = "# user notes\n\n- keep me\n";
+    await writeText(contextMap, userMap);
+    const withUserMap = await runOk(["check", ...workspaceArgs], root, env);
+    expect(withUserMap["ok"]).toBe(true);
+    expect(asArray(withUserMap["errors"], "errors")).toEqual([]);
+    expect(asArray(withUserMap["warnings"], "warnings")).toEqual([]);
+    expect(asArray(withUserMap["changed"], "changed")).toEqual([]);
+    expect(await readText(contextMap)).toBe(userMap);
+    const fixWithUserMap = await runOk(["check", "--fix", ...workspaceArgs], root, env);
+    expect(fixWithUserMap["ok"]).toBe(true);
+    expect(asArray(fixWithUserMap["changed"], "changed")).toEqual([]);
+    expect(await readText(contextMap)).toBe(userMap);
+    await rm(contextMap);
 
     const manualContext = `${await readText(path.join(domainDirPath, "CONTEXT.md"))}\n人工维护段落\n`;
     await writeText(path.join(domainDirPath, "CONTEXT.md"), manualContext);
@@ -1830,7 +1854,6 @@ describe("plan and note commands", (): void => {
     expect(await pathExists(domainAdrIndex)).toBe(true);
     expect(await pathExists(path.join(domainDirPath, "questions"))).toBe(true);
 
-    await rm(contextMap);
     const domainOnly = await runOk(
       ["check", "--domain", "demo", "--fix", ...workspaceArgs],
       root,
@@ -1839,8 +1862,7 @@ describe("plan and note commands", (): void => {
     expect(domainOnly["ok"]).toBe(true);
     expect(await pathExists(contextMap)).toBe(false);
     await runOk(["check", "--fix", ...workspaceArgs], root, env);
-    expect(await pathExists(contextMap)).toBe(true);
-    expect(await readText(contextMap)).toContain("domain-demo");
+    expect(await pathExists(contextMap)).toBe(false);
 
     const specText = await readText(planSpec);
     await writeText(planSpec, specText.replace("status: in_progress", "status: pending"));

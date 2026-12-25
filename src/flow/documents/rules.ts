@@ -5,7 +5,6 @@ import { parse as parseYaml } from "yaml";
 export const AGENTS_DIR = ".agents";
 export const PLANS_REL = ".agents/plans";
 export const SKILLS_REL = ".agents/skills";
-export const CONTEXT_MAP_NAME = "CONTEXT-MAP.md";
 export const GUIDE_NAME = "GUIDE.md";
 export const DOMAIN_PREFIX = "domain-";
 export const PLAN_LIFECYCLES = ["active", "reference", "backup"] as const;

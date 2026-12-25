@@ -8,7 +8,7 @@ description: 执行 Nano Flow 记忆维护任务时使用。按工作区复核 P
 ## 写入边界
 
 - 可写：工作区领域知识 `.agents/skills/domain-<slug>/`（SKILL.md、CONTEXT.md、questions、adr、workflows）；工作区 `AGENTS.md` 的唯一独立 `<!-- DREAM START -->` 至 `<!-- DREAM END -->` 块（串入原 GUIDE 的通用经验；由 dream 维护，普通维护轮不写）；归档时用 `nnf plan move --plan <id> --to backup` 迁 Plan 目录，并同步指向它的相对链接（含 note 的 `## 相关` 条目，只改路径不改正文）；Dream 进度只由 `nnf dream mark` 写。
-- 只读：Plan 与 note 正文（`spec.md`、note、`log.md`）、全部生成物（`CONTEXT-MAP.md`、各 `index.md`、`notes_index.md`、spec `## 追踪 Note`）、全局 `AGENTS.md` 的受管指令块、受管 skill 副本、第三方 skill、原生会话日志。
+- 只读：Plan 与 note 正文（`spec.md`、note、`log.md`）、全部生成物（各 `index.md`、`notes_index.md`、spec `## 追踪 Note`）、全局 `AGENTS.md` 的受管指令块、受管 skill 副本、第三方 skill、原生会话日志。
 - 绝不修改全局受管内容（全局 `AGENTS.md` 的 `nano-flow:instructions` 块与 `nnf self skill` 安装的 skill）。
 
 ## 通用经验专项维护

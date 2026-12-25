@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync, type Dirent } from "node:fs";
 import path from "node:path";
-import { lstatOrUndefined } from "../files";
 
 export interface CheckSnapshot {
   readonly files: Map<string, string>;
@@ -11,7 +10,6 @@ const relPosix = (root: string, target: string): string =>
   path.relative(path.resolve(root), path.resolve(target)).replaceAll("\\", "/");
 
 export const isCheckScopePath = (rel: string): boolean => {
-  if (rel === ".agents/CONTEXT-MAP.md") return true;
   if (rel.startsWith(".agents/plans/")) {
     return !rel.split("/").includes("artifacts") && path.posix.basename(rel) !== "log.md";
   }
@@ -53,10 +51,6 @@ export const snapshotCheckScope = (root: string): CheckSnapshot => {
   };
   walk(path.join(path.resolve(root), ".agents/plans"), ".agents/plans");
   walk(path.join(path.resolve(root), ".agents/skills"), ".agents/skills");
-  const contextMap = path.join(path.resolve(root), ".agents/CONTEXT-MAP.md");
-  if (lstatOrUndefined(contextMap)?.isFile() === true) {
-    files.set(".agents/CONTEXT-MAP.md", readFileSync(contextMap, "utf8"));
-  }
   return { files, dirs };
 };
 

@@ -7,9 +7,11 @@ import {
   compactDuplicateInlineLinks,
   decodeLinkPath,
   encodeLinkPath,
+  relabelMarkdownLinks,
   resolveLinkTarget,
   rewriteMarkdownLinks,
   rewriteWorkspaceLinks,
+  unwrapMarkdownLinks,
   validateMarkdownLinks,
 } from "./links";
 
@@ -369,6 +371,100 @@ describe("rewriteMarkdownLinks", (): void => {
     expect(result.content).toContain("[code]: target.md");
   });
 
+  test("unwraps only links to deprecated targets, including reference definitions and usages", (): void => {
+    const root = makeRoot();
+    const oldMap = path.join(root, ".agents/domains/CONTEXT-MAP.md");
+    const file = write(
+      root,
+      ".agents/domains/common/CONTEXT.md",
+      [
+        "[CONTEXT-MAP.md](../CONTEXT-MAP.md)",
+        "[map][m]",
+        "inline `[code](../CONTEXT-MAP.md)` [CONTEXT-MAP.md](../CONTEXT-MAP.md)",
+        "```",
+        "[fence](../CONTEXT-MAP.md)",
+        "```",
+        "[ext](https://example.com/CONTEXT-MAP.md)",
+        "![img](../CONTEXT-MAP.md)",
+        "",
+        "[m]: ../CONTEXT-MAP.md",
+        "[other]: ../../other.md",
+      ].join("\n"),
+    );
+    const result = unwrapMarkdownLinks(readFileSync(file, "utf8"), {
+      file,
+      root,
+      targets: [oldMap],
+    });
+    expect(result.changed).toBe(true);
+    expect(result.content).toContain("CONTEXT-MAP.md\n");
+    expect(result.content).toContain("\nmap\n");
+    expect(result.content).toContain("inline `[code](../CONTEXT-MAP.md)` CONTEXT-MAP.md\n");
+    expect(result.content).toContain("[fence](../CONTEXT-MAP.md)");
+    expect(result.content).toContain("[ext](https://example.com/CONTEXT-MAP.md)");
+    expect(result.content).toContain("![img](../CONTEXT-MAP.md)");
+    expect(result.content).not.toContain("[m]:");
+    expect(result.content).toContain("[other]: ../../other.md");
+  });
+
+  test("relabels inline and reference uses without losing definitions or code", (): void => {
+    const root = makeRoot();
+    const oldMap = path.join(root, ".agents/domains/CONTEXT-MAP.md");
+    const file = write(
+      root,
+      ".agents/domains/common/CONTEXT.md",
+      [
+        "- [CONTEXT-MAP.md](../CONTEXT-MAP.md) — 总图",
+        "- [CONTEXT-MAP.md][m] — 总图",
+        "`[CONTEXT-MAP.md](../CONTEXT-MAP.md)`",
+        "[m]: ../CONTEXT-MAP.md",
+        "[other]: ../other.md",
+      ].join("\n"),
+    );
+    const result = relabelMarkdownLinks(readFileSync(file, "utf8"), {
+      file,
+      root,
+      targets: [oldMap],
+      from: "CONTEXT-MAP.md",
+      to: "CONTEXT.md",
+    });
+    expect(result.changed).toBe(true);
+    expect(result.content).toContain("- [CONTEXT.md](../CONTEXT-MAP.md) — 总图");
+    expect(result.content).toContain("- [CONTEXT.md][m] — 总图");
+    expect(result.content).toContain("`[CONTEXT-MAP.md](../CONTEXT-MAP.md)`");
+    expect(result.content).toContain("[m]: ../CONTEXT-MAP.md");
+    expect(result.content).toContain("[other]: ../other.md");
+  });
+
+  test("expands shortcut and collapsed references while keeping definition keys", (): void => {
+    const root = makeRoot();
+    const oldMap = path.join(root, ".agents/domains/CONTEXT-MAP.md");
+    const file = write(
+      root,
+      ".agents/domains/common/CONTEXT.md",
+      [
+        "- [CONTEXT-MAP.md] — 短引用",
+        "- [CONTEXT-MAP.md][] — 折叠引用",
+        "- [CONTEXT-MAP.md][m] — 显式引用",
+        "[CONTEXT-MAP.md]: ../CONTEXT-MAP.md",
+        "[m]: ../CONTEXT-MAP.md",
+      ].join("\n"),
+    );
+    const result = relabelMarkdownLinks(readFileSync(file, "utf8"), {
+      file,
+      root,
+      targets: [oldMap],
+      from: "CONTEXT-MAP.md",
+      to: "CONTEXT.md",
+    });
+    expect(result.changed).toBe(true);
+    expect(result.content).toContain("- [CONTEXT.md][CONTEXT-MAP.md] — 短引用");
+    expect(result.content).toContain("- [CONTEXT.md][CONTEXT-MAP.md] — 折叠引用");
+    expect(result.content).toContain("- [CONTEXT.md][m] — 显式引用");
+    expect(result.content).toContain("[CONTEXT-MAP.md]: ../CONTEXT-MAP.md");
+    expect(result.content).toContain("[m]: ../CONTEXT-MAP.md");
+  });
+
   test("returns unchanged content when nothing moves", (): void => {
     const root = makeRoot();
     write(root, "a.md", "# a\n");
@@ -499,13 +595,16 @@ describe("workspace link rewrite and validation", (): void => {
     write(root, "repos/wiki/node_modules/pkg/README.md", "# pkg\n");
     expect(collectMarkdownFiles(root)).toEqual(
       [
-        path.join(root, ".agents/CONTEXT-MAP.md"),
         path.join(root, ".agents/domains/legacy/CONTEXT.md"),
         path.join(root, ".agents/plans/active/p/spec.md"),
         path.join(root, ".agents/skills/domain-x/SKILL.md"),
         path.join(root, "AGENTS.md"),
       ].sort(),
     );
+    expect(collectMarkdownFiles(root)).not.toContain(path.join(root, ".agents/CONTEXT-MAP.md"));
+    expect(collectMarkdownFiles(root, [".agents/CONTEXT-MAP.md"])).toEqual([
+      path.join(root, ".agents/CONTEXT-MAP.md"),
+    ]);
     expect(collectMarkdownFiles(root, ["repos/wiki"])).toEqual([
       path.join(root, "repos/wiki/note.md"),
     ]);

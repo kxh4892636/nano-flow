@@ -66,6 +66,20 @@ export interface ResolvedLinkTarget {
   readonly suffix: string;
 }
 
+interface LinkOccurrence {
+  readonly kind: "inline" | "reference-definition" | "reference-use";
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+  readonly labelStart: number;
+  readonly labelEnd: number;
+  readonly target: string | undefined;
+  readonly absoluteTarget: string | undefined;
+  readonly referenceId: string | undefined;
+  readonly image: boolean;
+  readonly line: number;
+}
+
 interface Span {
   readonly start: number;
   readonly end: number;
@@ -152,12 +166,7 @@ const isOrdinarySkillDirectory = (root: string, target: string): boolean => {
   );
 };
 
-const defaultScopeRoots = [
-  ".agents/plans",
-  ".agents/skills",
-  ".agents/domains",
-  ".agents/CONTEXT-MAP.md",
-] as const;
+const defaultScopeRoots = [".agents/plans", ".agents/skills", ".agents/domains"] as const;
 const rootRuleFiles = ["AGENTS.md"] as const;
 
 const normalizeMoves = (base: string, moves: readonly PathMove[]): readonly PathMove[] =>
@@ -445,6 +454,320 @@ export const compactDuplicateInlineLinks = (
   } else {
     next = next.endsWith("\n") ? `${next}\n${block}\n` : `${next}\n\n${block}\n`;
   }
+  return { content: next, changed: next !== content };
+};
+
+interface ReferenceDefinitionInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly target: string;
+  readonly absoluteTarget: string | undefined;
+  readonly labelStart: number;
+  readonly labelEnd: number;
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly line: number;
+}
+
+const normalizeReferenceId = (value: string): string =>
+  value.trim().replace(/\s+/gu, " ").toLowerCase();
+
+const absoluteLinkTarget = (file: string, raw: string): string | undefined => {
+  const parsed = resolveLinkTarget(raw);
+  if (parsed === null) return undefined;
+  return path.resolve(path.dirname(path.resolve(file)), parsed.path);
+};
+
+const parseReferenceDefinitions = (
+  content: string,
+  masked: string,
+  file: string,
+  starts: readonly number[],
+): {
+  readonly map: Map<string, ReferenceDefinitionInfo>;
+  readonly list: ReferenceDefinitionInfo[];
+} => {
+  const map = new Map<string, ReferenceDefinitionInfo>();
+  const list: ReferenceDefinitionInfo[] = [];
+  for (const match of masked.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]*(<[^>\n]*>|\S+)/gmu)) {
+    const lineStart = match.index ?? 0;
+    const label = match[1] ?? "";
+    const token = match[2] ?? "";
+    if (label === "" || token === "") continue;
+    const offset = lineStart + match[0].length - token.length;
+    const angle = token.startsWith("<") && token.endsWith(">");
+    const targetStart = angle ? offset + 1 : offset;
+    const targetEnd = angle ? offset + token.length - 1 : offset + token.length;
+    const target = content.slice(targetStart, targetEnd);
+    const labelStart = lineStart + match[0].indexOf("[") + 1;
+    const newline = content.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? content.length : newline;
+    const id = normalizeReferenceId(label);
+    const definition: ReferenceDefinitionInfo = {
+      id,
+      label,
+      target,
+      absoluteTarget: absoluteLinkTarget(file, target),
+      labelStart,
+      labelEnd: labelStart + label.length,
+      lineStart,
+      lineEnd,
+      line: lineAt(starts, lineStart),
+    };
+    list.push(definition);
+    if (!map.has(id)) map.set(id, definition);
+  }
+  return { map, list };
+};
+
+const scanLinkOccurrences = (
+  content: string,
+  masked: string,
+  file: string,
+  definitions: Map<string, ReferenceDefinitionInfo>,
+  definitionLines: readonly ReferenceDefinitionInfo[],
+  starts: readonly number[],
+): LinkOccurrence[] => {
+  const occurrences: LinkOccurrence[] = [];
+  const inDefinitionLine = (offset: number): boolean =>
+    definitionLines.some(
+      (definition) => offset >= definition.lineStart && offset <= definition.lineEnd,
+    );
+  let index = 0;
+  while (index < masked.length) {
+    if (inDefinitionLine(index)) {
+      index += 1;
+      continue;
+    }
+    if (masked[index] !== "[" || (index > 0 && masked[index - 1] === "\\")) {
+      index += 1;
+      continue;
+    }
+    let close = index + 1;
+    while (close < masked.length && masked[close] !== "]" && masked[close] !== "\n") close += 1;
+    if (masked[close] !== "]") {
+      index += 1;
+      continue;
+    }
+    const label = content.slice(index + 1, close);
+    if (label === "" || /[[\]\n]/u.test(label)) {
+      index += 1;
+      continue;
+    }
+    const image = index > 0 && masked[index - 1] === "!";
+    const after = masked[close + 1];
+    if (after === "(") {
+      let cursor = close + 2;
+      while (masked[cursor] === " " || masked[cursor] === "\t") cursor += 1;
+      let targetStart = cursor;
+      let targetEnd = cursor;
+      let parsed = false;
+      if (masked[cursor] === "<") {
+        const angle = masked.indexOf(">", cursor + 1);
+        if (angle !== -1 && !masked.slice(cursor, angle).includes("\n")) {
+          targetStart = cursor + 1;
+          targetEnd = angle;
+          cursor = angle + 1;
+          parsed = true;
+        }
+      } else {
+        let depth = 0;
+        while (cursor < masked.length && masked[cursor] !== "\n") {
+          const char = masked[cursor];
+          if (char === "(") depth += 1;
+          else if (char === ")") {
+            if (depth === 0) break;
+            depth -= 1;
+          } else if ((char === " " || char === "\t") && depth === 0) break;
+          cursor += 1;
+        }
+        targetEnd = cursor;
+        parsed = targetEnd > targetStart;
+      }
+      while (cursor < masked.length && masked[cursor] !== ")" && masked[cursor] !== "\n")
+        cursor += 1;
+      if (parsed && masked[cursor] === ")") {
+        const target = content.slice(targetStart, targetEnd);
+        occurrences.push({
+          kind: "inline",
+          start: index,
+          end: cursor + 1,
+          label,
+          labelStart: index + 1,
+          labelEnd: close,
+          target,
+          absoluteTarget: absoluteLinkTarget(file, target),
+          referenceId: undefined,
+          image,
+          line: lineAt(starts, index),
+        });
+        index = cursor + 1;
+        continue;
+      }
+    }
+    if (after === "[") {
+      let close2 = close + 2;
+      while (close2 < masked.length && masked[close2] !== "]" && masked[close2] !== "\n")
+        close2 += 1;
+      if (masked[close2] === "]") {
+        const idText = content.slice(close + 2, close2);
+        const referenceId = normalizeReferenceId(idText === "" ? label : idText);
+        const definition = definitions.get(referenceId);
+        if (definition !== undefined) {
+          occurrences.push({
+            kind: "reference-use",
+            start: index,
+            end: close2 + 1,
+            label,
+            labelStart: index + 1,
+            labelEnd: close,
+            target: definition.target,
+            absoluteTarget: definition.absoluteTarget,
+            referenceId,
+            image,
+            line: lineAt(starts, index),
+          });
+          index = close2 + 1;
+          continue;
+        }
+      }
+    }
+    const definition = definitions.get(normalizeReferenceId(label));
+    if (definition !== undefined) {
+      occurrences.push({
+        kind: "reference-use",
+        start: index,
+        end: close + 1,
+        label,
+        labelStart: index + 1,
+        labelEnd: close,
+        target: definition.target,
+        absoluteTarget: definition.absoluteTarget,
+        referenceId: definition.id,
+        image,
+        line: lineAt(starts, index),
+      });
+      index = close + 1;
+      continue;
+    }
+    index += 1;
+  }
+  return occurrences;
+};
+
+const collectLinkOccurrences = (
+  content: string,
+  options: { readonly file: string; readonly root?: string },
+): readonly LinkOccurrence[] => {
+  const file = path.resolve(options.file);
+  const masked = maskNonLinks(content);
+  const starts = computeLineStarts(content);
+  const { map, list } = parseReferenceDefinitions(content, masked, file, starts);
+  const definitions: LinkOccurrence[] = list.map((definition): LinkOccurrence => ({
+    kind: "reference-definition",
+    start: definition.lineStart,
+    end: definition.lineEnd,
+    label: definition.label,
+    labelStart: definition.labelStart,
+    labelEnd: definition.labelEnd,
+    target: definition.target,
+    absoluteTarget: definition.absoluteTarget,
+    referenceId: definition.id,
+    image: false,
+    line: definition.line,
+  }));
+  const inline = scanLinkOccurrences(content, masked, file, map, list, starts);
+  return [...definitions, ...inline].sort(
+    (left: LinkOccurrence, right: LinkOccurrence): number => left.start - right.start,
+  );
+};
+
+const applyLinkReplacements = (
+  content: string,
+  replacements: readonly {
+    readonly start: number;
+    readonly end: number;
+    readonly replacement: string;
+  }[],
+): string => {
+  let next = content;
+  for (const replacement of [...replacements].sort(
+    (left, right): number => right.start - left.start,
+  ))
+    next = `${next.slice(0, replacement.start)}${replacement.replacement}${next.slice(replacement.end)}`;
+  return next;
+};
+
+const resolveTargetSet = (root: string | undefined, targets: readonly string[]): Set<string> =>
+  new Set(targets.map((target): string => path.resolve(root ?? process.cwd(), target)));
+
+export const unwrapMarkdownLinks = (
+  content: string,
+  options: {
+    readonly file: string;
+    readonly root?: string;
+    readonly targets: readonly string[];
+  },
+): { readonly content: string; readonly changed: boolean } => {
+  const targets = resolveTargetSet(options.root, options.targets);
+  const replacements: {
+    readonly start: number;
+    readonly end: number;
+    readonly replacement: string;
+  }[] = [];
+  for (const link of collectLinkOccurrences(content, options)) {
+    if (link.image || link.absoluteTarget === undefined || !targets.has(link.absoluteTarget))
+      continue;
+    if (link.kind === "reference-definition") {
+      const end = content.indexOf("\n", link.end);
+      replacements.push({
+        start: link.start,
+        end: end === -1 ? content.length : end + 1,
+        replacement: "",
+      });
+      continue;
+    }
+    replacements.push({ start: link.start, end: link.end, replacement: link.label });
+  }
+  const next = applyLinkReplacements(content, replacements);
+  return { content: next, changed: next !== content };
+};
+
+export const relabelMarkdownLinks = (
+  content: string,
+  options: {
+    readonly file: string;
+    readonly root?: string;
+    readonly targets: readonly string[];
+    readonly from: string;
+    readonly to: string;
+  },
+): { readonly content: string; readonly changed: boolean } => {
+  const targets = resolveTargetSet(options.root, options.targets);
+  const replacements: {
+    readonly start: number;
+    readonly end: number;
+    readonly replacement: string;
+  }[] = [];
+  for (const link of collectLinkOccurrences(content, options)) {
+    if (link.kind === "reference-definition" || link.image) continue;
+    if (link.absoluteTarget === undefined || !targets.has(link.absoluteTarget)) continue;
+    if (link.label !== options.from) continue;
+    if (link.kind === "reference-use" && link.referenceId === normalizeReferenceId(link.label)) {
+      replacements.push({
+        start: link.start,
+        end: link.end,
+        replacement: `[${options.to}][${link.label}]`,
+      });
+      continue;
+    }
+    replacements.push({
+      start: link.labelStart,
+      end: link.labelEnd,
+      replacement: options.to,
+    });
+  }
+  const next = applyLinkReplacements(content, replacements);
   return { content: next, changed: next !== content };
 };
 

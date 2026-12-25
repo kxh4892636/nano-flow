@@ -101,21 +101,21 @@ describe("nnf check command", () => {
     expect(dryOut.success).toBe(true);
     expect(dryOut.dryRun).toBe(true);
     expect(dryOut.preview.changed).toContain(`${plan}/notes_index.md`);
+    expect(dryOut.preview.changed).not.toContain(".agents/CONTEXT-MAP.md");
     expect(fs.existsSync(join(root, plan, "notes_index.md"))).toBe(false);
     expect(fs.existsSync(join(root, ".agents/nano-flow.json"))).toBe(false);
+    expect(fs.existsSync(join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
     const fixed = await invoke(["check", "--workspace", root, "--fix", "--compact"], root);
     expect(fixed.code).toBe(0);
     const out = JSON.parse(fixed.stdout) as { ok: boolean; changed: string[] };
     expect(out.ok).toBe(true);
     expect(out.changed).toEqual(
-      expect.arrayContaining([
-        `${plan}/spec.md`,
-        `${plan}/notes_index.md`,
-        ".agents/CONTEXT-MAP.md",
-      ]),
+      expect.arrayContaining([`${plan}/spec.md`, `${plan}/notes_index.md`]),
     );
+    expect(out.changed).not.toContain(".agents/CONTEXT-MAP.md");
     expect(fs.existsSync(join(root, plan, "notes_index.md"))).toBe(true);
     expect(fs.existsSync(join(root, ".agents/nano-flow.json"))).toBe(true);
+    expect(fs.existsSync(join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
     expect(fs.readFileSync(join(root, ".gitignore"), "utf8")).toContain("/.agents/plans/**/log.md");
     const again = await invoke(["check", "--workspace", root, "--fix", "--compact"], root);
     const againOut = JSON.parse(again.stdout) as {
@@ -160,7 +160,7 @@ describe("nnf check command", () => {
 });
 
 describe("check fresh workspace", () => {
-  it("空目录 --fix --dry-run 预览创建，--fix 初始化并生成 CONTEXT-MAP", async () => {
+  it("空目录 --fix --dry-run 预览创建，--fix 初始化且不生成总图", async () => {
     const root = makeTempDir();
     const dry = await invoke(
       ["check", "--workspace", root, "--fix", "--dry-run", "--compact"],
@@ -168,15 +168,15 @@ describe("check fresh workspace", () => {
     );
     const dryOut = JSON.parse(dry.stdout) as { preview: { ok: boolean; changed: string[] } };
     expect(dryOut.preview.ok).toBe(true);
-    expect(dryOut.preview.changed).toContain(".agents/CONTEXT-MAP.md");
+    expect(dryOut.preview.changed).not.toContain(".agents/CONTEXT-MAP.md");
     expect(dryOut.preview.changed).toContain(".agents/nano-flow.json");
     expect(dryOut.preview.changed).toContain(".gitignore");
     expect(fs.existsSync(join(root, ".agents"))).toBe(false);
     const fixed = await invoke(["check", "--workspace", root, "--fix", "--compact"], root);
     const out = JSON.parse(fixed.stdout) as { ok: boolean; changed: string[] };
     expect(out.ok).toBe(true);
-    expect(out.changed).toContain(".agents/CONTEXT-MAP.md");
-    expect(fs.existsSync(join(root, ".agents/CONTEXT-MAP.md"))).toBe(true);
+    expect(out.changed).not.toContain(".agents/CONTEXT-MAP.md");
+    expect(fs.existsSync(join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
     expect(fs.existsSync(join(root, ".agents/nano-flow.json"))).toBe(true);
   });
 });

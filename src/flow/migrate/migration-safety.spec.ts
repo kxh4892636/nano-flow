@@ -295,11 +295,12 @@ describe("migration safety", (): void => {
   test("refuses to roll back over a changed created file", (): void => {
     const { root } = createWorkspace();
     const result = executeMigration(root) as { recordId: string };
-    appendFileSync(path.join(root, ".agents/CONTEXT-MAP.md"), "\n- user map note\n", "utf8");
+    const created = ".agents/skills/domain-wiki/SKILL.md";
+    appendFileSync(path.join(root, created), "\n- user skill note\n", "utf8");
     expect(() => rollbackMigration(root, { recordId: result.recordId })).toThrow(
       /Rollback conflict: created file changed/u,
     );
-    expect(readText(root, ".agents/CONTEXT-MAP.md")).toContain("- user map note");
+    expect(readText(root, created)).toContain("- user skill note");
     expect(existsSync(path.join(root, ".agents/domains"))).toBe(false);
   });
 
@@ -345,6 +346,12 @@ describe("migration safety", (): void => {
     const { root } = createWorkspace();
     const before = snapshot(root);
     const result = executeMigration(root) as { recordId: string };
+    expect(existsSync(path.join(root, ".agents/CONTEXT-MAP.md"))).toBe(false);
+    expect(
+      existsSync(
+        path.join(root, ".agents/.local/migrate", result.recordId, "domains/CONTEXT-MAP.md"),
+      ),
+    ).toBe(true);
     expect(rollbackMigration(root, { recordId: result.recordId })).toMatchObject({
       rolledBack: true,
       alreadyRolledBack: false,

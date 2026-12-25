@@ -48,7 +48,6 @@ nnf anki --help
 <workspace>/
 ├── .agents/
 │   ├── nano-flow.json                  # 工作区标识，schemaVersion: 1
-│   ├── CONTEXT-MAP.md                  # 生成
 │   ├── plans/{active,reference,backup}/<YYYY-MM-DD-中文工作名>/
 │   │   ├── spec.md                     # 头字段 id(UUID)/name/description/status
 │   │   ├── notes_index.md              # 生成
@@ -63,7 +62,7 @@ nnf anki --help
 └── AGENTS.md                           # 工作区通用指引与 DREAM 块
 ```
 
-生成物（`CONTEXT-MAP.md`、各 `index.md`、`notes_index.md`、spec 的 `## 追踪 Note`）只由 `nnf check --fix` 写入。本机私有文件被 Git 忽略：`.agents/.local/`、`.agents/plans/**/log.md`、`.agents/plans/**/log.jsonl`；它们不进入共享文档、迁移产物或领域知识。
+生成物（各 `index.md`、`notes_index.md`、spec 的 `## 追踪 Note`）只由 `nnf check --fix` 写入。本机私有文件被 Git 忽略：`.agents/.local/`、`.agents/plans/**/log.md`、`.agents/plans/**/log.jsonl`；它们不进入共享文档、迁移产物或领域知识。
 
 ## 计划与 note
 
@@ -101,6 +100,7 @@ nnf check --fix --dry-run
 ```
 
 - 领域知识放在 `.agents/skills/domain-<slug>/`，`SKILL.md` 的 frontmatter `name` 必须等于目录名；`CONTEXT.md` 的 `relations.to` 写不带 `domain-` 前缀的 slug。
+- 领域导航从各领域技能入口 `.agents/skills/domain-<slug>/SKILL.md` 进入，再读同目录的 `CONTEXT.md`、`adr/`、`questions/` 与 `workflows/`；不再生成或维护 `.agents/CONTEXT-MAP.md` 总图。
 - `nnf check` 是只读查询，返回 `{ ok, errors, warnings, changed }`；加 `--fix` 成为写操作，自动修复确定性项并重建全部生成物，`--fix --dry-run` 只预览。
 - 自动修复项：spec 状态按 note 派生、note name 对齐文件名并联动 `related_noted`、非 `blocked` 的 note 去掉 `reason`、多行头字段折成单行、补缺失的 `questions/` 目录。
 - 跨域共享术语、问题、决策与 workflow 写入 `common` 领域（`.agents/skills/domain-common/`），其他域引用而非复制。
@@ -167,10 +167,10 @@ nnf migrate --rollback --record <id>
 ```
 
 - `nnf migrate` 默认是只读清单，列出每个域与 Plan 的源/目标路径、重名冲突、需改链接与回滚步骤；`--apply --dry-run` 只预览，`--apply` 才写入，`--rollback` 默认回滚最近一次 `applied` 记录，可用 `--record <id>` 指定。
-- 路径映射：`.agents/domains/<domain>/plans/{active,reference,archived}/<name>` → `.agents/plans/{active,reference,backup}/<name>`；域下除 `plans` 外所有条目（含 `mock/` 等资产）随域迁入 `.agents/skills/domain-<slug>/`，缺 `CONTEXT.md` 时生成最小模板；已有 `SKILL.md` 保留手写正文，只替换占位正文、补导航、改写旧路径、把超长 description 原文移入正文并取 144 字头部摘要，头部无法解析时不改写并提示人工修复；`GUIDE.md` → 工作区 `AGENTS.md` 的 `<!-- DREAM START -->` / `<!-- DREAM END -->` 经验块（不覆盖人工内容）。
+- 路径映射：`.agents/domains/<domain>/plans/{active,reference,archived}/<name>` → `.agents/plans/{active,reference,backup}/<name>`；域下除 `plans` 外所有条目（含 `mock/` 等资产）随域迁入 `.agents/skills/domain-<slug>/`，缺 `CONTEXT.md` 时生成最小模板；已有 `SKILL.md` 保留手写正文，只替换占位正文、补导航、改写旧路径、把超长 description 原文移入正文并取 144 字头部摘要，头部无法解析时不改写并提示人工修复；`GUIDE.md` → 工作区 `AGENTS.md` 的 `<!-- DREAM START -->` / `<!-- DREAM END -->` 经验块（不覆盖人工内容）。旧 `.agents/domains/CONTEXT-MAP.md` 是废弃生成物，不迁入新布局，留在 `.agents/.local/migrate/<record>/domains` 私有备份中，回滚可还原。
 - 存量 Plan 分配持久稳定 `id`（旧 `metadata.nanoFlow.id` 复用为顶层 `id`），重复执行幂等（已迁移返回 `already-migrated`）；重复 `id` 或清单 `blocked` 时退出码 1（用法错误 2）。`--bindings-file` / `--dream-file` 指定旧绑定与旧 Dream 游标的迁移来源，只导入到 `.agents/.local/`。
 - 预览与结果的 `domains[]` 含 `skillAction`（`create` / `replace-placeholder` / `append-navigation` / `rewrite-paths` / `unchanged` / `manual`）与 `skillHints`。
-- `--apply` 完成后自动运行文档检查修复并生成最新索引（`CONTEXT-MAP.md`、域 `adr` / `questions` / `workflows` 的 `index.md`、`notes_index.md`、spec 追踪表）。
+- `--apply` 完成后自动运行文档检查修复并生成最新索引（域 `adr` / `questions` / `workflows` 的 `index.md`、`notes_index.md`、spec 追踪表）。
 - `log.jsonl` 不删除，随 Plan 原样移动；`log.md` 同样随 Plan 移动并保持本机私有（被 Git 忽略）。旧绑定表、Dream 进度与 `.agents/.local/` 不复制到共享区；迁移记录与备份在 `.agents/.local/migrate/`（Git 忽略）。只含日志的空壳目录不迁入 `.agents/plans`，而是移到 `.agents/.local/legacy-log-only/<domain>/plans/<oldLifecycle>/<name>/`（不建 spec，回滚可还原）；不改手写技能与其他仓。实际工作区里废弃日志的删除需另行显式处理。
 - 回滚先校验迁移产物在迁移后未被改动（否则报错不覆盖），再删除迁移生成的新文件、恢复旧索引原文与旧目录、链接、`AGENTS.md` / `.gitignore`、Plan `id` 改动，并回滚旧绑定与 Dream 导入；保留 `.agents/.local/` 忽略行（`keptPrivateIgnore=true`）并删除 `legacy-state-backups/<id>.json`；已回滚记录重复回滚幂等。
 

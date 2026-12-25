@@ -4,7 +4,19 @@ import path from "node:path";
 import { parse } from "yaml";
 import { domainSkillDir, domainSkillRelativeDir, domainSkillSlug } from "../domains/paths";
 import { lstatOrUndefined } from "../files";
-import { rewriteWorkspaceLinks, type PathMove } from "../links";
+import {
+  collectMarkdownFiles,
+  relabelMarkdownLinks,
+  resolveLinkTarget,
+  rewriteMarkdownLinks,
+  rewriteWorkspaceLinks,
+  unwrapMarkdownLinks,
+  type BrokenLink,
+  type LinkChange,
+  type LinkRewrite,
+  type PathMove,
+  type RewriteReport,
+} from "../links";
 import { readPlanId, type Lifecycle } from "../workspace";
 import { mergeGuide } from "./guide";
 import { pendingApplyingRecord } from "./record";
@@ -322,13 +334,10 @@ export const buildPathMoves = (root: string, plan: MigrationPlan): PathMove[] =>
       moves.push({ from: path.join(root, item.oldPath), to: path.join(root, item.newPath) });
     }
   }
-  moves.push(
-    { from: path.join(root, ".agents/domains/GUIDE.md"), to: path.join(root, "AGENTS.md") },
-    {
-      from: path.join(root, ".agents/domains/CONTEXT-MAP.md"),
-      to: path.join(root, ".agents/CONTEXT-MAP.md"),
-    },
-  );
+  moves.push({
+    from: path.join(root, ".agents/domains/GUIDE.md"),
+    to: path.join(root, "AGENTS.md"),
+  });
   return moves;
 };
 
@@ -341,10 +350,7 @@ export const buildLiteralMoves = (
     moves.push({ from: domain.oldPath, to: domain.newPath });
     for (const item of domain.items) moves.push({ from: item.oldPath, to: item.newPath });
   }
-  moves.push(
-    { from: ".agents/domains/GUIDE.md", to: "AGENTS.md" },
-    { from: ".agents/domains/CONTEXT-MAP.md", to: ".agents/CONTEXT-MAP.md" },
-  );
+  moves.push({ from: ".agents/domains/GUIDE.md", to: "AGENTS.md" });
   return moves;
 };
 
@@ -385,8 +391,158 @@ const withSkillPreviewAll = (
 
 const emptyLinks: LinkPlanSummary = { checked: 0, rewrites: 0, broken: 0, newBroken: [] };
 
+const oldContextMapPath = (root: string): string =>
+  path.join(path.resolve(root), ".agents/domains/CONTEXT-MAP.md");
+
+const oldDomainOfPath = (oldRel: string): string | null => {
+  const match = /^\.agents\/domains\/([^/]+)\/(.+)$/u.exec(oldRel);
+  return match?.[1] ?? null;
+};
+
+const mapAbsWithMoves = (target: string, moves: readonly PathMove[]): string => {
+  const ordered = [...moves].sort((left, right): number => right.from.length - left.from.length);
+  for (const move of ordered) {
+    if (target === move.from || target.startsWith(`${move.from}${path.sep}`)) {
+      return `${move.to}${target.slice(move.from.length)}`;
+    }
+  }
+  return target;
+};
+
+const isContextMapTarget = (raw: string): boolean => {
+  const parsed = resolveLinkTarget(raw);
+  return parsed !== null && path.posix.basename(parsed.path) === "CONTEXT-MAP.md";
+};
+
+const oldContextMapLinks = (root: string, file: string, content: string): LinkRewrite[] => {
+  if (!content.includes("CONTEXT-MAP")) return [];
+  const oldMap = oldContextMapPath(root);
+  const probe = rewriteMarkdownLinks(content, {
+    file,
+    newFile: file,
+    moves: [{ from: oldMap, to: `${oldMap}.__probe__` }],
+    root: path.resolve(root),
+    exists: (target: string): boolean => lstatOrUndefined(target) !== undefined,
+  });
+  return probe.rewrites.filter((rewrite: LinkRewrite): boolean => {
+    const parsed = resolveLinkTarget(rewrite.from);
+    if (parsed === null) return false;
+    return path.resolve(path.dirname(file), parsed.path) === oldMap;
+  });
+};
+
+// Rewrite links to the deprecated CONTEXT-MAP to the source doc's own domain CONTEXT.md.
+export const computeLinkRewrites = (root: string, plan: MigrationPlan): RewriteReport => {
+  const absoluteRoot = path.resolve(root);
+  const moves = buildPathMoves(absoluteRoot, plan);
+  const report = rewriteWorkspaceLinks(absoluteRoot, moves);
+  const oldMap = oldContextMapPath(absoluteRoot);
+  const changes = report.changes.filter((change: LinkChange): boolean => change.path !== oldMap);
+  const newBroken = report.newBroken.filter((link: BrokenLink): boolean => link.file !== oldMap);
+  const broken = report.broken.filter((link: BrokenLink): boolean => link.file !== oldMap);
+  const domains = new Map(plan.domains.map((domain) => [domain.domain, domain]));
+  for (const file of collectMarkdownFiles(absoluteRoot)) {
+    if (file === oldMap) continue;
+    const before = readFileSync(file, "utf8");
+    const oldLinks = oldContextMapLinks(absoluteRoot, file, before);
+    if (oldLinks.length === 0) continue;
+    const newFile = mapAbsWithMoves(file, moves);
+    const domainName = oldDomainOfPath(relPosix(absoluteRoot, file));
+    const domain = domainName === null ? undefined : domains.get(domainName);
+    if (domain === undefined) {
+      const unwrapped = unwrapMarkdownLinks(before, {
+        file,
+        root: absoluteRoot,
+        targets: [oldMap],
+      });
+      if (unwrapped.changed) {
+        const result = rewriteMarkdownLinks(unwrapped.content, {
+          file,
+          newFile,
+          moves,
+          root: absoluteRoot,
+          exists: (target: string): boolean => lstatOrUndefined(target) !== undefined,
+        });
+        const remaining = oldContextMapLinks(absoluteRoot, newFile, result.content);
+        if (remaining.length > 0) {
+          for (const link of remaining) {
+            newBroken.push({
+              file: newFile,
+              line: link.line,
+              target: link.from,
+              reason: "missing",
+            });
+          }
+          continue;
+        }
+        const change: LinkChange = {
+          path: file,
+          newFile,
+          before,
+          after: result.content,
+          rewrites: result.rewrites,
+        };
+        const index = changes.findIndex((item: LinkChange): boolean => item.path === file);
+        if (index === -1) changes.push(change);
+        else changes[index] = change;
+        continue;
+      }
+      for (const link of oldLinks) {
+        newBroken.push({ file: newFile, line: link.line, target: link.from, reason: "missing" });
+      }
+      continue;
+    }
+    const contextAbs = path.join(absoluteRoot, `.agents/skills/domain-${domain.slug}/CONTEXT.md`);
+    // A domain CONTEXT.md linking the old map points at its own domain skill instead of itself.
+    const selfLink = newFile === contextAbs;
+    const targetAbs = selfLink
+      ? path.join(absoluteRoot, `.agents/skills/domain-${domain.slug}/SKILL.md`)
+      : contextAbs;
+    const relabeled = relabelMarkdownLinks(before, {
+      file,
+      root: absoluteRoot,
+      targets: [oldMap],
+      from: "CONTEXT-MAP.md",
+      to: selfLink ? "SKILL.md" : "CONTEXT.md",
+    });
+    const result = rewriteMarkdownLinks(relabeled.content, {
+      file,
+      newFile,
+      moves: [...moves, { from: oldMap, to: targetAbs }],
+      root: absoluteRoot,
+      exists: (target: string): boolean => lstatOrUndefined(target) !== undefined,
+    });
+    const remaining = oldContextMapLinks(absoluteRoot, newFile, result.content);
+    if (remaining.length > 0) {
+      for (const link of remaining) {
+        newBroken.push({ file: newFile, line: link.line, target: link.from, reason: "missing" });
+      }
+      continue;
+    }
+    if (result.changed || relabeled.changed) {
+      const change: LinkChange = {
+        path: file,
+        newFile,
+        before,
+        after: result.content,
+        rewrites: result.rewrites,
+      };
+      const index = changes.findIndex((item: LinkChange): boolean => item.path === file);
+      if (index === -1) changes.push(change);
+      else changes[index] = change;
+    }
+    for (let index = newBroken.length - 1; index >= 0; index -= 1) {
+      const link = newBroken[index];
+      if (link !== undefined && link.file === newFile && isContextMapTarget(link.target)) {
+        newBroken.splice(index, 1);
+      }
+    }
+  }
+  return { changes, checked: report.checked, broken, newBroken };
+};
+
 const planLinks = (root: string, plan: MigrationPlan, errors: string[]): LinkPlanSummary => {
-  const report = rewriteWorkspaceLinks(root, buildPathMoves(root, plan));
+  const report = computeLinkRewrites(root, plan);
   const newBroken = report.newBroken.map(
     (item): string => `${item.file}:${item.line} -> ${item.target} (${item.reason})`,
   );
@@ -518,9 +674,6 @@ export const planMigration = (root: string, options: MigrationOptions = {}): Mig
       return blocked(resolvedRoot, ["New plan layout .agents/plans already has content"], state);
     }
   }
-  if (lstatOrUndefined(path.join(agentsAbs, "CONTEXT-MAP.md")) !== undefined) {
-    return blocked(resolvedRoot, ["Target path already exists: .agents/CONTEXT-MAP.md"], state);
-  }
   const errors: string[] = [];
   const warnings: string[] = [];
   if (lstatOrUndefined(path.join(agentsAbs, "nano-flow", "workspace.json")) !== undefined) {
@@ -546,7 +699,9 @@ export const planMigration = (root: string, options: MigrationOptions = {}): Mig
   for (const entry of listDir(domainsAbs)) {
     const entryAbs = path.join(domainsAbs, entry.name);
     if (entry.name === "GUIDE.md") continue;
-    if (entry.name === "CONTEXT-MAP.md" || !entry.isDirectory()) {
+    // Old CONTEXT-MAP.md is a deprecated generated artifact: leave it in the private backup for rollback.
+    if (entry.name === "CONTEXT-MAP.md") continue;
+    if (!entry.isDirectory()) {
       preserved.push(relPosix(resolvedRoot, entryAbs));
       continue;
     }

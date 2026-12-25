@@ -37,7 +37,7 @@
   - `questions/`、`adr/`：跨 Plan 复发问题与架构决策（`001-中文标题.md`）。
   - `workflows/`：`001-中文工作流/` 入口 `001-中文工作流.md` 写步骤；内部按领域功能垂直划分子目录就近放细节与资源。
 - 全局受管指令块放通用指令；工作区 `AGENTS.md` 放工作区通用指引与人为规则，两者分开维护。工作区通用经验维护在其唯一独立的 DREAM 块，由 dream 维护，普通维护轮不写，不与全局受管块混淆；个人偏好不混入领域知识。领域文档检查与迁移只补缺失或确定性项，不覆盖人工内容。
-- 生成物（`CONTEXT-MAP.md`、各 `index.md`、`notes_index.md`、`spec.md` 的 `## 追踪 Note`）只由 `nnf` 文档检查写入。YAML 头结构与合法值以创建模板与检查命令为准；自由扩展放 `metadata` 对象，`spec.status` 自动派生，note 仅 `blocked` 写 `reason`，关联字段精确拼写为 `related_noted`。
+- 生成物（各 `index.md`、`notes_index.md`、`spec.md` 的 `## 追踪 Note`）只由 `nnf` 文档检查写入；领域知识按 `.agents/skills/domain-<slug>/SKILL.md` 领域入口定位，不另设总图。YAML 头结构与合法值以创建模板与检查命令为准；自由扩展放 `metadata` 对象，`spec.status` 自动派生，note 仅 `blocked` 写 `reason`，关联字段精确拼写为 `related_noted`。
 
 ### 共享域、生命周期与互链
 

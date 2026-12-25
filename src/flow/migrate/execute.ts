@@ -7,7 +7,6 @@ import { atomicWrite, lstatOrUndefined, withLock } from "../files";
 import { importLegacyState, type LegacyImportResult } from "../legacy-state";
 import {
   rewriteMarkdownLinks,
-  rewriteWorkspaceLinks,
   validateMarkdownLinks,
   type LinkChange,
   type RewriteReport,
@@ -15,7 +14,7 @@ import {
 import { ensureWorkspace, writePlanId } from "../workspace";
 import { MigrationCrashError, type MigrationCrashStep } from "./errors";
 import { mergeGuide } from "./guide";
-import { buildLiteralMoves, buildPathMoves, planMigration } from "./inventory";
+import { buildLiteralMoves, buildPathMoves, computeLinkRewrites, planMigration } from "./inventory";
 import {
   backupRelativePath,
   findRollbackableRecord,
@@ -118,13 +117,8 @@ const applyLinkChanges = (
     const oldRel = relPosix(root, change.path);
     const newRel = relPosix(root, change.newFile);
     if (oldRel === ".agents/domains/GUIDE.md" && newRel === "AGENTS.md") continue;
-    if (newRel === ".agents/CONTEXT-MAP.md") {
-      record.created.push({ path: newRel, kind: "file", content: change.after });
-      persist(root, record);
-      ensureDirRecorded(root, path.dirname(change.newFile), record);
-      atomicWrite(change.newFile, change.after);
-      continue;
-    }
+    // Deprecated generated artifacts stay in the private backup; never write back into old layout.
+    if (newRel.startsWith(".agents/domains/")) continue;
     record.edits.push({
       oldPath: oldRel,
       newPath: newRel,
@@ -489,8 +483,7 @@ const executeLocked = (
     created: [],
     stateImport: null,
   };
-  const moves = buildPathMoves(root, plan);
-  const report = rewriteWorkspaceLinks(root, moves);
+  const report = computeLinkRewrites(root, plan);
   try {
     const plansAbs = abs(root, ".agents/plans");
     if (lstatOrUndefined(plansAbs) === undefined) {

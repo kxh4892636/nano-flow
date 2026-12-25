@@ -155,23 +155,6 @@ export const validateRelations = (
   }
   return rels.sort((l, x) => cmp(l.from, x.from) || cmp(l.to, x.to));
 };
-export const renderContextMap = (
-  r: string,
-  agentsDir: string,
-  c: readonly ContextDocInput[],
-  e: Issue[],
-): string => {
-  const key = (domain: string): string => (domain === "common" ? "" : domain);
-  const sorted = [...c].sort((l, x) => cmp(key(l.domain), key(x.domain)));
-  const fmtC = (x: ContextDocInput): string =>
-    `- [${norm(x.name)}](./${relativePath(agentsDir, x.file)}) - ${norm(x.description)}`;
-  const fmtR = (x: DomainRelation): string =>
-    `- **${norm(x.from)} → ${norm(x.to)}**：${norm(x.description)}`;
-  const cTxt = sorted.length ? sorted.map(fmtC).join("\n") : "（暂无业务域）";
-  const rels = validateRelations(r, sorted, c, e);
-  const rTxt = rels.length ? rels.map(fmtR).join("\n") : "（暂无关系）";
-  return `---\nname: Context Map\ndescription: 领域索引与关系。\n---\n\n# Context Map\n\n${GENERATED_MARKER}\n\n## Contexts\n\n${cTxt}\n\n## Relationships\n\n${rTxt}\n`;
-};
 const linkIndex = (title: string, xs: readonly NumberedDocInput[], st = false): string => {
   const row = (i: NumberedDocInput): string[] => [
     link(i.name, i.fileName),
