@@ -9,26 +9,8 @@ const stripScriptShebang = (): Plugin => ({
   },
 });
 
-// 随包第三方 skill 原样分发，不参与格式化与 lint。
-const VENDOR_SKILL_IGNORES = [
-  "skills/diagram-design/**",
-  "skills/hallmark/**",
-  "skills/in-your-own-words/**",
-  "skills/ponytail*/**",
-  "skills/reframe/**",
-  "skills/sharpen/**",
-  "skills/show-me/**",
-  "skills/writing-for-agents/**",
-];
-
 export default defineConfig({
   plugins: [stripScriptShebang()],
-  lint: {
-    ignorePatterns: VENDOR_SKILL_IGNORES,
-  },
-  fmt: {
-    ignorePatterns: VENDOR_SKILL_IGNORES,
-  },
   test: {
     include: ["src/**/*.spec.ts", "skills/**/scripts/*.test.mjs", "test/**/*.spec.ts"],
     coverage: {

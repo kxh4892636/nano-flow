@@ -7,12 +7,7 @@ import { promisify } from "node:util";
 import { compare, prerelease, valid } from "semver";
 import type { ManagedSkill } from "./skill-catalog";
 import type { ManagedSkillFile } from "./skill-catalog";
-import {
-  compareSkillPaths,
-  hashSkillFiles,
-  isShippedSkillFile,
-  readSkillFiles,
-} from "./skill-files";
+import { hashSkillFiles, readSkillFiles } from "./skill-files";
 import type { PackageManagerPort, ResolvedNanoFlowPackage } from "./self-updater";
 
 const execFileAsync = promisify(execFile);
@@ -104,11 +99,9 @@ const retrieveSkills = async (
     return Promise.all(
       entries
         .filter((entry: Dirent): boolean => entry.isDirectory())
-        .sort((left: Dirent, right: Dirent): number => compareSkillPaths(left.name, right.name))
+        .sort((left: Dirent, right: Dirent): number => left.name.localeCompare(right.name))
         .map(async (entry: Dirent): Promise<ManagedSkill> => {
-          const files = (await readSkillFiles(path.join(skillsRoot, entry.name))).filter(
-            isShippedSkillFile,
-          );
+          const files = await readSkillFiles(path.join(skillsRoot, entry.name));
           if (!files.some((file: ManagedSkillFile): boolean => file.path === "SKILL.md")) {
             throw new Error(`Packaged skill is missing SKILL.md: ${entry.name}`);
           }

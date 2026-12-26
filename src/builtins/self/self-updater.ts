@@ -44,13 +44,11 @@ export const prepareSelfUpdate = async (
       installedNames.push(skill.name);
     }
   }
-  const candidateNames = new Set(candidate.skills.map((skill: ManagedSkill): string => skill.name));
-  const removedSkills = installedNames.filter((name: string): boolean => !candidateNames.has(name));
   const skillPlan = await prepareSkillChange(
     candidate.skills,
     {
       kind: "update",
-      names: installedNames.filter((name: string): boolean => candidateNames.has(name)),
+      names: installedNames,
       targetRoot: request.targetRoot,
       force: false,
     },
@@ -63,7 +61,6 @@ export const prepareSelfUpdate = async (
     updateAvailable: true,
     cli: { action: "install", package: "@kxh4892636/nano-flow", version: candidate.version },
     skills: skillPlan.preview,
-    removedSkills,
   };
   return {
     preview,
@@ -71,7 +68,7 @@ export const prepareSelfUpdate = async (
       try {
         await port.install(candidate.version);
         const skills = await skillPlan.commit();
-        return { success: true, version: candidate.version, skills, removedSkills };
+        return { success: true, version: candidate.version, skills };
       } catch (error) {
         try {
           await port.rollback(currentVersion);

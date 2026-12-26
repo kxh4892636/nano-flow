@@ -1,10 +1,5 @@
 export interface ManagedSkillFile {
   readonly path: string;
-  readonly content?: string;
-  readonly encoding?: "base64";
-}
-
-export interface LoadedSkillFile extends ManagedSkillFile {
   readonly content: string;
 }
 

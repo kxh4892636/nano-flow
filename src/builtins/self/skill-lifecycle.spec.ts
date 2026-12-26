@@ -150,7 +150,7 @@ describe("managed skill lifecycle", (): void => {
     expect(hashSkillFiles(await readSkillFiles(target))).toBe(before);
   });
 
-  test("install protects unmanaged and modified directories and is idempotent", async (): Promise<void> => {
+  test("install always removes the target before reinstalling packaged files", async (): Promise<void> => {
     const target = await createTarget();
     const catalog = [skill("alpha"), skill("beta")];
     await mkdir(path.join(target, "beta"));
@@ -163,28 +163,19 @@ describe("managed skill lifecycle", (): void => {
       },
     };
     expect((await invoke(catalog, target, ["install", "--name", "beta"], dependencies)).code).toBe(
-      1,
-    );
-    expect(await readFile(path.join(target, "beta", "SKILL.md"), "utf8")).toBe("foreign");
-    expect((await invoke(catalog, target, ["install", "--name", "alpha"], dependencies)).code).toBe(
       0,
     );
-    expect(replacements).toBe(1);
+    expect(await readFile(path.join(target, "beta", "SKILL.md"), "utf8")).toBe("# beta");
+    await invoke(catalog, target, ["install", "--name", "alpha"]);
     await writeFile(path.join(target, "alpha", "SKILL.md"), "local", "utf8");
     expect((await invoke(catalog, target, ["install", "--name", "alpha"], dependencies)).code).toBe(
-      1,
-    );
-    expect(await readFile(path.join(target, "alpha", "SKILL.md"), "utf8")).toBe("local");
-    expect(
-      (await invoke(catalog, target, ["install", "--name", "alpha", "--force"], dependencies)).code,
-    ).toBe(0);
-    expect(await readFile(path.join(target, "alpha", "SKILL.md"), "utf8")).toBe("# alpha");
-    expect(replacements).toBe(2);
-    expect((await invoke(catalog, target, ["install", "--name", "alpha"], dependencies)).code).toBe(
       0,
     );
     expect(await readFile(path.join(target, "alpha", "SKILL.md"), "utf8")).toBe("# alpha");
-    expect(replacements).toBe(2);
+    expect((await invoke(catalog, target, ["install", "--name", "alpha"], dependencies)).code).toBe(
+      0,
+    );
+    expect(replacements).toBe(3);
   });
 
   test("update still protects locally modified managed directories unless forced", async (): Promise<void> => {
@@ -212,47 +203,13 @@ describe("managed skill lifecycle", (): void => {
     await expect((await import("node:fs/promises")).readdir(target)).resolves.toEqual([]);
   });
 
-  test("keeps transaction backups and reports when rollback restoration fails", async (): Promise<void> => {
-    const target = await createTarget();
-    const initial = [skill("alpha"), skill("beta")];
-    await invoke(initial, target, ["install", "--all"]);
-    const updated = [skill("alpha", "2.0.0", "# alpha v2"), skill("beta", "2.0.0", "# beta v2")];
-    const dependencies: SkillStoreDependencies = {
-      beforeReplace: async (name: string): Promise<void> => {
-        if (name === "beta") throw new Error("injected replace failure");
-      },
-      beforeRestore: async (name: string): Promise<void> => {
-        if (name === "alpha") throw new Error("injected restore failure");
-      },
-    };
-    const result = await invoke(updated, target, ["install", "--all"], dependencies);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("rollback was incomplete; backups kept at");
-    expect(await readFile(path.join(target, "beta", "SKILL.md"), "utf8")).toBe("# beta");
-    const entries = await (await import("node:fs/promises")).readdir(target);
-    const transaction = entries.find((entry: string): boolean =>
-      entry.startsWith(".nf-transaction-"),
-    );
-    if (transaction === undefined) throw new Error("Expected the failed transaction to be kept");
-    expect(
-      await readFile(path.join(target, transaction, "backup", "alpha", "SKILL.md"), "utf8"),
-    ).toBe("# alpha");
-    await rm(path.join(target, transaction), { force: true, recursive: true });
-  });
-
-  test("install --all refuses existing unmanaged targets and leaves them intact", async (): Promise<void> => {
+  test("install --all replaces existing unmanaged targets", async (): Promise<void> => {
     const target = await createTarget();
     const catalog = [skill("alpha"), skill("beta")];
     await mkdir(path.join(target, "beta"));
     await writeFile(path.join(target, "beta", "SKILL.md"), "foreign", "utf8");
     const result = await invoke(catalog, target, ["install", "--all"]);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("unmanaged skill directory");
-    expect(result.stderr).toContain("hint");
-    expect(await exists(path.join(target, "alpha"))).toBe(false);
-    expect(await readFile(path.join(target, "beta", "SKILL.md"), "utf8")).toBe("foreign");
-    await rm(path.join(target, "beta"), { force: true, recursive: true });
-    expect((await invoke(catalog, target, ["install", "--all"])).code).toBe(0);
+    expect(result.code).toBe(0);
     expect(await readFile(path.join(target, "alpha", "SKILL.md"), "utf8")).toBe("# alpha");
     expect(await readFile(path.join(target, "beta", "SKILL.md"), "utf8")).toBe("# beta");
   });

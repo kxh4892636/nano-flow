@@ -98,5 +98,5 @@ export interface CommandGroup {
 }
 
 export type CommandNode = CommandGroup | LeafCommand;
-export type BuiltinCommand = CommandNode;
+export type BuiltinCommand = CommandGroup;
 export type BuiltinModuleFactory = () => BuiltinCommand;
